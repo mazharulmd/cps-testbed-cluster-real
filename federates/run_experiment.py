@@ -29,11 +29,25 @@ PY = sys.executable
 
 # fields of an attack in a scenario file -> runner options
 ATTACK_FIELDS = {"type": "attack", "target": "target", "fake": "fake", "start": "attack_start", "end": "attack_end",
-                 "delay_ms": "attack_delay", "record_s": "record_s", "ramp_s": "ramp_s", "vset": "attack_vset"}
+                 "delay_ms": "attack_delay", "record_s": "record_s", "ramp_s": "ramp_s", "vset": "attack_vset",
+                 "angle_deg": "attack_angle",
+                 "drift_deg_s": "attack_drift",
+                 "pmus": "attack_pmus"}
 ATTACK_DEFAULTS = {"attack": "none", "target": None, "fake": None, "attack_start": 3.0, "attack_end": 8.0,
-                   "attack_delay": 100.0, "record_s": None, "ramp_s": 0.0, "attack_vset": 1.12}
+                   "attack_delay": 100.0, "record_s": None, "ramp_s": 0.0, "attack_vset": 1.12,
+                   "attack_angle": 5.0,
+                   "attack_drift": 0.0,
+                   "attack_pmus": None}
 ATTACKS = ["none", "fdi-simple", "fdi-stealthy", "drop", "delay", "replay", "cmd-drop", "cmd-delay", "cmd-inject",
-           "coordinated"]
+           "coordinated",
+           "gps-spoof"]
+
+# attacks on the measurements of chosen PMUs
+PMU_ATTACKS = ("drop", "delay", "replay", "gps-spoof")
+
+
+def pmu_list(text):
+    return [int(b) for b in text.split(",")]
 
 
 def attack_options(text):
@@ -92,6 +106,9 @@ def parse_args(argv=None):
     a.add_argument("--record-s", type=float, default=None, help="replay recording seconds (default: min(start, end-start))")
     a.add_argument("--ramp-s", type=float, default=0.0, help="FDI ramp seconds (default: step)")
     a.add_argument("--attack-vset", type=float, default=1.12, help="forged generator setpoint, 0.8-1.2 pu")
+    a.add_argument("--attack-angle", type=float, default=5.0, help="gps-spoof: phase angle error at the start (degrees)")
+    a.add_argument("--attack-drift", type=float, default=0.0, help="gps-spoof: growth of the angle error (degrees/s)")
+    a.add_argument("--attack-pmus", type=pmu_list, default=None, metavar="BUS,BUS", help="PMU buses to attack instead of those that see --target")
     a.add_argument("--bdd", default="on", choices=["on", "off"], help="chi-square bad data detection")
     a.add_argument("--control", default="on", choices=["on", "off"])
     a.add_argument("--telemetry-s", type=float, default=2.0, help="generator setpoint telemetry interval (s; default 2)")
@@ -223,16 +240,28 @@ def build_attack(args, layout, V0, event):
                   "ref": plan["ref"], "v_fake": fake}
         if ramp_s:
             attack["ramp_s"] = ramp_s
-    elif args.attack in ("drop", "delay", "replay"):
+    elif args.attack in PMU_ATTACKS:
         # attack the PMUs that observe the target bus (its own and its neighbours')
         col = np.abs(layout.column(net.idx[target])) > 1e-9
         obs = sorted({layout.pmus[p]["bus"] for (p, c), r in layout.row.items() if col[r]})
+        chosen = getattr(args, "attack_pmus", None)
+        if chosen:
+            missing = sorted(set(chosen) - {pm["bus"] for pm in layout.pmus})
+            if missing:
+                raise ValueError(f"no PMU at bus {missing[0]}; PMUs are at "
+                                 f"{', '.join(str(pm['bus']) for pm in layout.pmus)}")
+            obs = sorted(set(chosen))
         attack = {"type": args.attack, "targets": obs, "delay_ms": args.attack_delay}
         if args.attack == "replay":
-            attack = {"type": "replay", "targets": obs if args.target is not None else
+            attack = {"type": "replay", "targets": obs if args.target is not None or chosen else
                       sorted(pm["bus"] for pm in layout.pmus),
                       "record_s": record_s if record_s is not None else
                       min(args.attack_start, args.attack_end - args.attack_start)}
+        elif args.attack == "gps-spoof":
+            # one receiver is spoofed: the PMU at the target, or the first one that sees it
+            one = obs if chosen else [target] if target in obs else obs[:1]
+            attack = {"type": "gps-spoof", "targets": one, "angle_deg": args.attack_angle,
+                      "drift_deg_s": args.attack_drift}
     elif args.attack.startswith("cmd-") or args.attack == "coordinated":
         attack = {"type": args.attack, "targets": [], "gen_targets": [target]}
         if args.attack in ("cmd-drop", "cmd-delay"):
@@ -484,7 +513,7 @@ def analyze(run_dir, meta, codes, wall):
     atk.update(forged_commands=ns3.get("cmds_forged", 0), commands_dropped=ns3.get("cmds_dropped", 0),
                commands_delayed=ns3.get("cmds_delayed", 0), replayed_frames=ns3.get("replayed", 0))
     if args["attack"] == "replay":
-        atk.update(replay_scope="all_pmus" if args["target"] is None else "target_bus_observers",
+        atk.update(replay_scope="chosen_pmus" if args.get("attack_pmus") else "all_pmus" if args["target"] is None else "target_bus_observers",
                    record_s=attack_cfg["record_s"])
     if args["attack"].startswith("fdi"):
         atk["ramp_s"] = args.get("ramp_s", 0)
@@ -528,7 +557,11 @@ def main(argv=None):
         raise SystemExit(f"[RUN] {run_id}: {e}")
     if down:
         print(f"[RUN] not reachable, left out of this run: {', '.join(down)}", flush=True)
-    meta = build_configs(args, run_dir, cl, port)
+    try:
+        meta = build_configs(args, run_dir, cl, port)
+    except ValueError as e:
+        shutil.rmtree(run_dir, ignore_errors=True)
+        raise SystemExit(f"[RUN] {run_id}: {e}")
     grid_files = case_dir(args)
     origin = provenance.record(
         sys.argv[1:] if argv is None else argv,

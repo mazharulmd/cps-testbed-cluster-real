@@ -64,9 +64,13 @@ class Event(Strict):
         return "none"
 
 
+AttackType = Literal["none", "fdi-simple", "fdi-stealthy", "delay", "drop", "replay",
+                     "cmd-drop", "cmd-delay", "cmd-inject", "coordinated",
+                     "gps-spoof"]
+
+
 class Attack(Strict):
-    type: Literal["none", "fdi-simple", "fdi-stealthy", "delay", "drop", "replay",
-                  "cmd-drop", "cmd-delay", "cmd-inject", "coordinated"] = "none"
+    type: AttackType = "none"
     target: Optional[int] = None
     fake: Optional[float] = Field(None, ge=0.5, le=1.5)
     start: float = Field(4, ge=0)
@@ -75,6 +79,9 @@ class Attack(Strict):
     record_s: Optional[float] = Field(None, gt=0)
     ramp_s: float = Field(0, ge=0)
     vset: float = Field(1.12, ge=0.8, le=1.2)
+    pmus: Optional[List[int]] = Field(None, min_length=1, max_length=1000)     # PMU attacks: these PMUs, not the target's
+    drift_deg_s: float = Field(0, ge=-360, le=360)           # gps-spoof
+    angle_deg: float = Field(5, ge=-180, le=180)             # gps-spoof
 
     @model_validator(mode="after")
     def _window(self):
@@ -140,6 +147,9 @@ class Scenario(Strict):
             "attack": self.attack.type, "target": self.attack.target, "fake": self.attack.fake,
             "attack_start": self.attack.start, "attack_end": self.attack.end, "attack_delay": self.attack.delay_ms,
             "record_s": self.attack.record_s, "ramp_s": self.attack.ramp_s, "attack_vset": self.attack.vset,
+            "attack_pmus": self.attack.pmus,
+            "attack_drift": self.attack.drift_deg_s,
+            "attack_angle": self.attack.angle_deg,
             "bdd": "on" if self.control.bdd else "off", "control": "on" if self.control.voltage_control else "off",
             "vmin": self.control.vmin, "vmax": self.control.vmax, "event": self.event.option(), "seed": self.seed,
             "also_event": [e.option() for e in self.more_events if e.type != "none"],

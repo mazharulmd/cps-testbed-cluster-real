@@ -287,6 +287,7 @@ struct Attack
 {
   std::string type = "none";
   double start = 0, end = 0, delayMs = 0, recordS = 0, rampS = 0, vset = 1.12;
+  double angle = 0, drift = 0;                       // GPS spoofing: rad, rad/s
   std::set<uint32_t> buses, genBuses;                // target PMUs and generators
   std::map<uint32_t, std::vector<std::pair<uint32_t, cplx>>> deltas;
   // adaptive FDI: sensitivities h per channel; c is recomputed from the target's voltage
@@ -435,6 +436,13 @@ Sample (uint64_t k)
               auto &recording = a.recording[p.bus];
               ph = recording[a.replayPos[p.bus]++ % recording.size ()];
               replayed++;
+            }
+          else if (a.type == "gps-spoof")
+            {
+              // a wrong clock turns every phasor of the PMU by the same angle; magnitudes stay right
+              cplx turn = std::polar (1.0, a.angle + a.drift * (t - a.start));
+              for (cplx &c : ph)
+                c *= turn;
             }
           else if (a.type == "delay")
             extraMs += a.delayMs;
@@ -606,6 +614,8 @@ ParseAttack (const json &atk)
   a.recordS = atk.value ("record_s", std::min (a.start, a.end - a.start));
   a.rampS = atk.value ("ramp_s", 0.0);
   a.vset = atk.value ("vset", 1.12);
+  a.angle = atk.value ("angle_deg", 0.0) * M_PI / 180;
+  a.drift = atk.value ("drift_deg_s", 0.0) * M_PI / 180;
   for (auto &b : atk.value ("gen_targets", json::array ()))
     a.genBuses.insert (b.get<uint32_t> ());
   for (auto &b : atk.value ("targets", json::array ()))

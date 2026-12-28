@@ -72,7 +72,7 @@ class RunRequest(BaseModel):
     jitter: float = Field(2, ge=0, le=500)
     loss: float = Field(0, ge=0, le=0.9)
     pdc_wait: float = Field(20, ge=1, le=2000)
-    attack: str = Field("none", pattern=r"^(none|fdi-simple|fdi-stealthy|drop|delay|replay|cmd-drop|cmd-delay|cmd-inject|coordinated)$")
+    attack: scen.AttackType = "none"
     target: Optional[int] = Field(None, ge=1, le=99999)
     fake: Optional[float] = Field(None, ge=0.5, le=1.5)
     attack_start: float = Field(3, ge=0, le=60)
@@ -81,6 +81,9 @@ class RunRequest(BaseModel):
     record_s: Optional[float] = Field(None, gt=0)
     ramp_s: float = Field(0, ge=0)
     attack_vset: float = Field(1.12, ge=0.8, le=1.2)
+    attack_pmus: Optional[List[int]] = Field(None, min_length=1, max_length=1000)     # PMU attacks: these PMUs, not the target's
+    attack_drift: float = Field(0, ge=-360, le=360)           # gps-spoof
+    attack_angle: float = Field(5, ge=-180, le=180)             # gps-spoof
     bdd: str = Field("on", pattern=r"^(on|off)$")
     control: str = Field("on", pattern=r"^(on|off)$")
     vmin: float = Field(0.94, ge=0.5, le=1.0)
@@ -102,7 +105,10 @@ class RunRequest(BaseModel):
     def _attack(self):
         attack = scen.Attack(type=self.attack, target=self.target, fake=self.fake,
                             start=self.attack_start, end=self.attack_end, delay_ms=self.attack_delay,
-                            record_s=self.record_s, ramp_s=self.ramp_s, vset=self.attack_vset)
+                            record_s=self.record_s, ramp_s=self.ramp_s, vset=self.attack_vset,
+                            pmus=self.attack_pmus,
+                            drift_deg_s=self.attack_drift,
+                            angle_deg=self.attack_angle)
         self.record_s = attack.record_s
         for text in self.also_event:
             if text == "none" or not re.match(EVENT, text):
@@ -125,6 +131,8 @@ class RunRequest(BaseModel):
                     if attack.type != "none":
                         a += ["--also-attack", attack.model_dump_json(exclude_none=True)]
                 continue
+            if k == "attack_pmus" and v:
+                v = ",".join(map(str, v))
             if v is None or k == "case":
                 continue
             a += [f"--{k.replace('_', '-')}", str(v)]
