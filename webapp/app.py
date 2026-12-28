@@ -11,7 +11,7 @@ Environment:
 Start: uvicorn app:app --host 0.0.0.0 --port 8080   (from this directory)
 """
 import csv, functools, importlib.util, io, json, os, queue, re, secrets, shutil, signal, subprocess, sys, threading, time, zipfile
-from typing import List, Literal, Optional
+from typing import List, Literal, Optional, Union
 
 import base64
 import numpy as np
@@ -20,7 +20,10 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Res
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field, model_validator
 
+import catalog
+import health
 import scenario as scen
+import studies
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, ".."))
@@ -31,7 +34,7 @@ os.makedirs(RESULTS, exist_ok=True)
 sys.path.insert(0, FED)
 from cpslib.network import Network  # noqa: E402
 from cpslib.placement import optimal_placement  # noqa: E402
-from cpslib import alarms, cluster, detectors, grids, layout, timeline  # noqa: E402
+from cpslib import alarms, cluster, detectors, grids, layout, provenance, timeline  # noqa: E402
 from cpslib import profile as voltage_profile  # noqa: E402
 
 # install/configure.py writes the cluster layout; the dashboard's cluster settings go through it
@@ -203,7 +206,7 @@ def worker(slot):
             continue
         need = ranks_of(job)
         with slot_cv:
-            while slots["used"] + need > slots["total"]:
+            while slots["used"] + need > slots["total"] and job["status"] == "queued":
                 job["waiting"] = f"for {need} MPI slots"
                 slot_cv.wait()
             slots["used"] += need
@@ -211,14 +214,18 @@ def worker(slot):
         try:
             if job["status"] == "queued":
                 run_job(job, jid, slot, port)
+        except Exception as e:          # e.g. a full disk; the worker must go on
+            job.update(status="failed", finished=time.time(), error=str(e))
         finally:
             with slot_cv:
                 slots["used"] -= need
                 slot_cv.notify_all()
+            job_changed(job)
 
 
 def run_job(job, jid, slot, port):
     job.update(status="running", started=time.time(), worker=slot)
+    job_changed(job)
     log_path = os.path.join(RESULTS, f".job_{jid}.log")
     with open(log_path, "w") as log:
         p = subprocess.Popen([sys.executable, os.path.join(FED, "run_experiment.py")] + job["argv"] +
@@ -233,6 +240,7 @@ def run_job(job, jid, slot, port):
             m = re.match(r"\[RUN\] (\S+):", line)
             if m:
                 job["run_id"] = m.group(1)
+                job_changed(job)
         code = p.wait()
     processes.pop(jid, None)
     if job.get("run_id"):
@@ -273,6 +281,66 @@ def stop_process(jid):
     threading.Thread(target=end, daemon=True).start()
 
 
+# ---- the queue survives a restart of the API
+health._cpu()        # first reading, to measure the use from now on
+VERSION = provenance.code_version()
+QUEUE_FILE = os.path.join(RESULTS, ".queue.json")
+STUDIES = os.path.join(RESULTS, ".studies")
+file_lock = threading.Lock()
+
+
+def write_json(path, data):
+    with open(path + ".tmp", "w") as fh:
+        json.dump(data, fh)
+    os.replace(path + ".tmp", path)
+
+
+def job_changed(job=None):
+    """Write the queue to disk (all open jobs and the last 100 finished ones); note the job in its study."""
+    with file_lock:
+        items = sorted(list(jobs.values()), key=lambda j: j["submitted"])
+        ended = [j["id"] for j in items if j["status"] not in ("queued", "running")]
+        for jid in ended[:-100]:
+            jobs.pop(jid, None)
+            try:
+                os.remove(os.path.join(RESULTS, f".job_{jid}.log"))
+            except OSError:
+                pass
+        keep = [{k: v for k, v in j.items() if k not in ("argv", "log")} for j in items if j["id"] in jobs]
+        write_json(QUEUE_FILE, keep)
+        if job and job.get("study"):
+            path = os.path.join(STUDIES, job["study"] + ".json")
+            try:
+                study = json.load(open(path))
+            except (OSError, ValueError):
+                return
+            for c in study["cells"]:
+                if c["job"] == job["id"]:
+                    c.update(status=job["status"], run_id=job.get("run_id"))
+            write_json(path, study)
+
+
+def restore_queue():
+    try:
+        saved = json.load(open(QUEUE_FILE))
+    except (OSError, ValueError):
+        return
+    for job in saved:
+        try:
+            job["argv"] = RunRequest(**job["request"]).argv()
+        except ValueError:
+            continue                    # its options changed in a newer version
+        if job["status"] == "running":  # its processes stopped with the API
+            job.update(status="failed", finished=time.time(), error="the experiment API restarted during this run; run it again")
+        jobs[job["id"]] = job
+        if job["status"] == "queued":
+            job.pop("waiting", None)
+            job_queue.put(job["id"])
+        else:
+            job_changed(job)
+
+
+restore_queue()
 _workers = []
 
 
@@ -338,7 +406,7 @@ def cases(_=Depends(auth)):
     return list(_case_cache.values())
 
 
-def queue_run(req: RunRequest, source=None):
+def queue_run(req: RunRequest, source=None, study=None):
     """Validate a run against its grid and the cluster, then queue it."""
     if req.attack_end <= req.attack_start and req.attack != "none":
         raise HTTPException(422, "attack end must be after attack start")
@@ -379,7 +447,8 @@ def queue_run(req: RunRequest, source=None):
     with lock:
         jid = secrets.token_hex(4)
         jobs[jid] = {"id": jid, "status": "queued", "request": req.model_dump(), "argv": req.argv(),
-                     "grid": label, "source": source, "submitted": time.time()}
+                     "grid": label, "source": source, "submitted": time.time(), **({"study": study} if study else {})}
+    job_changed()
     job_queue.put(jid)
     return jobs[jid]
 
@@ -558,11 +627,15 @@ def reset_cluster_settings(_=Depends(auth)):
 @app.get("/api/jobs")
 def list_jobs(_=Depends(auth)):
     out = []
-    for j in sorted(jobs.values(), key=lambda x: -x["submitted"])[:20]:
+    ordered = sorted(list(jobs.values()), key=lambda x: -x["submitted"])
+    waiting = [j for j in ordered if j["status"] in ("queued", "running")]
+    for j in waiting[:100] + [j for j in ordered if j not in waiting][:20]:
         item = {k: v for k, v in j.items() if k not in ("argv", "log")}
         lp = j.get("log") or os.path.join(RESULTS, f".job_{j['id']}.log")
         if os.path.exists(lp):
             item["log_tail"] = open(lp).read()[-2000:]
+        if j.get("error"):
+            item["log_tail"] = item.get("log_tail", "") + "\n" + j["error"]
         out.append(item)
     return out
 
@@ -575,6 +648,7 @@ def cancel_job(jid: str, _=Depends(auth)):
         raise HTTPException(404, "no such experiment in the queue")
     if job["status"] == "queued":
         job.update(status="cancelled", cancel=True, finished=time.time())
+        job_changed(job)
         with slot_cv:
             slot_cv.notify_all()
     elif job["status"] == "running":
@@ -647,26 +721,36 @@ def set_labels(run_id: str, labels: Labels, _=Depends(auth)):
     return labels
 
 
+_index = {}         # run id -> (file times, row of the list): a finished run is read once
+
+
+def run_row(d):
+    folder = os.path.join(RESULTS, d)
+    try:
+        stamp = os.path.getmtime(os.path.join(folder, "summary.json"))
+    except OSError:
+        return None                                 # still running, or not a run
+    if d not in _index or _index[d][0] != stamp:
+        s = json.load(open(os.path.join(folder, "summary.json")))
+        meta = json.load(open(os.path.join(folder, "meta.json")))
+        a = meta["args"]
+        _index[d] = (stamp, {
+            "id": d, "name": s["name"], "case": a["case"], "grid": s.get("case"), "attack": timeline.attack_label(meta),
+            "mode": a.get("mode", "qss"), "loss": a["loss"], "mpi_np": a.get("mpi_np"),
+            "gridpack_ms": (s.get("gridpack") or {}).get("solve_ms_mean"), "wall_s": s.get("wall_time_s"),
+            "latency": a["latency"], "bdd": a["bdd"], "control": a["control"], "placement": a["placement"],
+            "event": timeline.event_label(a), "violation_s": s["grid"]["true_violation_time_s"],
+            "detection": s["attack"].get("detection_rate_pct"), "delivery": s["network"]["delivery_ratio"],
+            "mb": round(health.folder_size(folder) / 1e6, 1)})
+    return dict(_index[d][1], **labels_of(folder))
+
+
 @app.get("/api/runs")
 def list_runs(_=Depends(auth)):
-    runs = []
-    for d in sorted(os.listdir(RESULTS), reverse=True):
-        p = os.path.join(RESULTS, d, "summary.json")
-        if not os.path.exists(p):
-            continue
-        s = json.load(open(p))
-        meta = json.load(open(os.path.join(RESULTS, d, "meta.json")))
-        a = meta["args"]
-        runs.append({"id": d, "name": s["name"], "case": a["case"], "grid": s.get("case"), "attack": timeline.attack_label(meta),
-                     "mode": a.get("mode", "qss"),
-                     "loss": a["loss"], "mpi_np": a.get("mpi_np"),
-                     "gridpack_ms": (s.get("gridpack") or {}).get("solve_ms_mean"),
-                     "wall_s": s.get("wall_time_s"),
-                     "latency": a["latency"], "bdd": a["bdd"], "control": a["control"], "placement": a["placement"],
-                     "event": timeline.event_label(a), "violation_s": s["grid"]["true_violation_time_s"],
-                     "detection": s["attack"].get("detection_rate_pct"),
-                     "delivery": s["network"]["delivery_ratio"], **labels_of(os.path.join(RESULTS, d))})
-    return runs
+    names = sorted((d for d in os.listdir(RESULTS) if not d.startswith(".")), reverse=True)
+    for d in set(_index) - set(names):
+        _index.pop(d, None)
+    return [r for r in map(run_row, names) if r]
 
 
 @app.get("/api/runs/{run_id}")
@@ -938,3 +1022,132 @@ def run_report(run_id: str, _=Depends(auth)):
     return report.page(run_id, json.load(open(os.path.join(d, "meta.json"))), json.load(open(os.path.join(d, "summary.json"))),
                        run_timeline(run_id)["items"], series(run_id), labels_of(d),
                        json.load(open(os.path.join(d, "provenance.json"))) if os.path.exists(os.path.join(d, "provenance.json")) else None)
+
+
+# ------------------------------------------------------------------ catalogue, studies, storage, health
+@app.get("/api/catalog")
+def get_catalog(_=Depends(auth)):
+    """Attacks with their settings, and the ready-made scenarios."""
+    return catalog.catalog()
+
+
+class Study(BaseModel):
+    """One scenario, run with several random seeds and, if wanted, several values of one setting."""
+    name: str = Field("study", pattern=r"^[A-Za-z0-9_-]{1,30}$")
+    scenario: dict
+    seeds: int = Field(5, ge=1, le=50)
+    setting: Optional[str] = Field(None, max_length=60)
+    values: List[Union[float, str]] = Field(default_factory=list, max_length=20)
+
+
+@app.post("/api/studies")
+def start_study(study: Study, _=Depends(auth)):
+    if study.setting and not studies.SETTING.match(study.setting):
+        raise HTTPException(422, "the setting to vary looks like network.loss or attack.drift_deg_s")
+    if bool(study.setting) != bool(study.values):
+        raise HTTPException(422, "give a setting to vary together with its values")
+    values = [int(v) if isinstance(v, float) and v == int(v) else v for v in study.values] or [None]
+    if len(set(values)) != len(values):
+        raise HTTPException(422, "a value is given twice")
+    if len(values) * study.seeds > 200:
+        raise HTTPException(422, "a study may have up to 200 runs")
+    planned = []
+    for v in values:
+        for seed in range(1, study.seeds + 1):
+            sc = studies.with_value(study.scenario, study.setting, v) if study.setting else dict(study.scenario)
+            text = json.dumps(dict(sc, seed=seed, name=study.name))
+            try:
+                planned.append((v, seed, RunRequest(**scen.parse(text)[0].run_args())))
+            except ValueError as e:
+                raise HTTPException(422, f"{study.setting} = {v}: {e}" if study.setting else str(e))
+    sid = time.strftime("%Y%m%d_%H%M%S_") + study.name
+    os.makedirs(STUDIES, exist_ok=True)
+    path = os.path.join(STUDIES, sid + ".json")
+    if os.path.exists(path):
+        raise HTTPException(409, "a study with this name was started a moment ago")
+    with file_lock:                     # held so that a job that starts at once waits for the file
+        cells = []
+        write_json(path, {"id": sid, "cells": cells})
+    for v, seed, req in planned:
+        job = queue_run(req, source=f"study {study.name}", study=sid)
+        cells.append({"value": v, "seed": seed, "job": job["id"], "status": "queued", "run_id": None})
+    with file_lock:
+        for c in cells:                 # some may have started or ended in the meantime
+            if c["job"] in jobs:
+                c.update(status=jobs[c["job"]]["status"], run_id=jobs[c["job"]].get("run_id"))
+        write_json(path, {"id": sid, "name": study.name, "created": time.time(), "scenario": study.scenario, "seeds": study.seeds,
+                          "setting": study.setting, "values": values, "cells": cells})
+    return {"id": sid, "runs": len(cells)}
+
+
+def study_path(sid):
+    path = os.path.join(STUDIES, sid + ".json")
+    if not re.match(r"^[0-9]{8}_[0-9]{6}_[A-Za-z0-9_-]+$", sid) or not os.path.exists(path):
+        raise HTTPException(404, "study not found")
+    return path
+
+
+@app.get("/api/studies")
+def list_studies(_=Depends(auth)):
+    out = []
+    for f in sorted(os.listdir(STUDIES), reverse=True) if os.path.isdir(STUDIES) else []:
+        if f.endswith(".json"):
+            s = json.load(open(os.path.join(STUDIES, f)))
+            if "name" in s:
+                out.append({k: s[k] for k in ("id", "name", "created", "setting", "values", "seeds")} |
+                           {"runs": len(s["cells"]), "done": sum(c["status"] == "done" for c in s["cells"]),
+                            "open": sum(c["status"] in ("queued", "running") for c in s["cells"])})
+    return out
+
+
+@app.get("/api/studies/{sid}")
+def study_result(sid: str, _=Depends(auth)):
+    return studies.result(json.load(open(study_path(sid))), RESULTS)
+
+
+@app.post("/api/studies/{sid}/cancel")
+def cancel_study(sid: str, _=Depends(auth)):
+    """Cancel what still waits or runs."""
+    study_path(sid)
+    n = 0
+    for j in [j for j in list(jobs.values()) if j.get("study") == sid and j["status"] in ("queued", "running")]:
+        try:
+            cancel_job(j["id"])
+            n += 1
+        except HTTPException:
+            pass
+    return {"cancelled": n}
+
+
+@app.delete("/api/studies/{sid}")
+def delete_study(sid: str, _=Depends(auth)):
+    """Delete the study's table; its runs stay."""
+    path = study_path(sid)
+    if any(j.get("study") == sid and j["status"] in ("queued", "running") for j in list(jobs.values())):
+        raise HTTPException(409, "the study is still running; cancel it first")
+    os.remove(path)
+    return {"deleted": sid}
+
+
+@app.get("/api/health")
+def get_health(_=Depends(auth)):
+    rows = list_runs()
+    return dict(health.health(RESULTS), runs={"count": len(rows), "mb": round(sum(r["mb"] for r in rows), 1)},
+                version=VERSION)
+
+
+class Cleanup(BaseModel):
+    older_than_days: float = Field(..., ge=0, le=3650)
+    delete: bool = False                # false = only say what would go
+
+
+@app.post("/api/storage/cleanup")
+def cleanup(c: Cleanup, _=Depends(auth)):
+    """Old runs without tags and without a note. Nothing is ever deleted by itself."""
+    limit, busy = time.time() - 86400 * c.older_than_days, running_runs()
+    old = [r for r in list_runs() if not r["tags"] and not r["note"] and r["id"] not in busy
+           and os.path.getmtime(os.path.join(RESULTS, r["id"], "summary.json")) < limit]
+    if c.delete:
+        for r in old:
+            shutil.rmtree(run_dir(r["id"]))
+    return {"runs": len(old), "mb": round(sum(r["mb"] for r in old), 1), "deleted": c.delete}

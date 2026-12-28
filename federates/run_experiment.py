@@ -207,6 +207,19 @@ def parse_event(text):
     raise SystemExit(f"bad --event '{text}' (see --help)")
 
 
+def new_run_dir(out, name):
+    """A folder of its own for this run, also when several with the same name start in the same second."""
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    for k in range(1, 1000):
+        run_id = f"{stamp}_{name}" + (f"-{k}" if k > 1 else "")
+        try:
+            os.makedirs(os.path.join(out, run_id))
+            return run_id, os.path.abspath(os.path.join(out, run_id))
+        except FileExistsError:
+            continue
+    raise SystemExit("[RUN] no free run folder")
+
+
 def case_dir(args):
     return os.path.abspath(args.grid or os.path.join(CASES_DIR, f"ieee{args.case}"))
 
@@ -223,6 +236,21 @@ def free_port(base):
             except OSError:
                 continue
     raise RuntimeError("no free HELICS port")
+
+
+def wait_for_port(port, seconds=15):
+    """A given broker port can still be in use for a moment, by an earlier run or another program."""
+    end = time.monotonic() + seconds
+    while True:
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind(("0.0.0.0", port))
+                return
+            except OSError:
+                if time.monotonic() > end:
+                    raise SystemExit(f"[RUN] port {port} for the HELICS broker is used by another program")
+        time.sleep(0.3)
 
 
 def operating_point(net, events):
@@ -682,9 +710,8 @@ def main(argv=None):
     if args.grid_step is None:
         args.grid_step = 1.0 / args.rate if args.mode == "dynamic" else 0.5
     port = args.helics_port or free_port(cl["helics_port_base"])
-    run_id = time.strftime("%Y%m%d_%H%M%S") + f"_{args.name}"
-    run_dir = os.path.abspath(os.path.join(args.out, run_id))
-    os.makedirs(run_dir, exist_ok=True)
+    wait_for_port(port)
+    run_id, run_dir = new_run_dir(args.out, args.name)
     try:
         cl, down = cluster.for_run(cl, run_dir, args.mpi_np if args.solver == "gridpack" or args.mode == "dynamic" else 1)
     except RuntimeError as e:

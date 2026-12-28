@@ -98,3 +98,66 @@ def test_cancel_a_queued_experiment(api):
     assert client.post("/api/jobs/q/cancel").json()["status"] == "cancelled"
     assert client.post("/api/jobs/q/cancel").status_code == 409
     assert client.post("/api/jobs/none/cancel").status_code == 404
+
+
+def test_queue_survives_a_restart(api):
+    client, app, d = api
+    app.jobs.clear()
+    body = {"case": "ieee14", "name": "later", "duration": 2}
+    first = client.post("/api/runs", json=body).json()["id"]
+    app.jobs[first].update(status="queued")
+    app.jobs["r"] = dict(app.jobs[first], id="r", status="running", submitted=1)
+    app.job_changed()
+    app.jobs.clear()
+    app.restore_queue()
+    assert app.jobs[first]["status"] in ("queued", "running", "failed") and app.jobs[first]["argv"]
+    assert app.jobs["r"]["status"] == "failed" and "restarted" in app.jobs["r"]["error"]
+
+
+def test_study(api):
+    client, app, d = api
+    base = {"name": "s", "seeds": 3, "scenario": {"grid": "ieee14", "duration": 2}, "setting": "network.loss", "values": [0, 0.1]}
+    r = client.post("/api/studies", json=base)
+    assert r.status_code == 200 and r.json()["runs"] == 6
+    sid = r.json()["id"]
+    path = app.study_path(sid)
+    study = json.load(open(path))
+    assert [c["seed"] for c in study["cells"]] == [1, 2, 3, 1, 2, 3]
+    # two finished runs for the first value
+    for c, violation in zip(study["cells"][:2], (1.0, 3.0)):
+        run_id = f"20260101_00000{c['seed']}_s"
+        folder = d.parent / run_id
+        folder.mkdir()
+        s = json.loads((d / "summary.json").read_text())
+        s["grid"]["true_violation_time_s"] = violation
+        (folder / "summary.json").write_text(json.dumps(s))
+        c.update(run_id=run_id, status="done")
+    app.write_json(path, study)
+    rows = client.get(f"/api/studies/{sid}").json()["rows"]
+    m = rows[0]["measures"]["violation_s"]
+    assert m["mean"] == 2 and m["n"] == 2 and m["ci"] == pytest.approx(12.706, abs=0.01)      # t(1 degree of freedom) * sd / sqrt(2)
+    assert rows[1]["measures"]["violation_s"]["mean"] is None
+
+
+@pytest.mark.parametrize("change, message", [({"setting": "name", "values": ["x"]}, "setting"), ({"values": [2]}, "network.loss"),
+                                             ({"seeds": 50, "values": [0, .1, .2, .3, .4]}, "200"), ({"values": []}, "together")])
+def test_study_refuses(api, change, message):
+    client, _, _ = api
+    base = {"name": "s", "seeds": 2, "scenario": {"grid": "ieee14"}, "setting": "network.loss", "values": [0, 0.1]}
+    r = client.post("/api/studies", json=dict(base, **change))
+    assert r.status_code == 422 and message in r.json()["detail"]
+
+
+def test_cleanup_keeps_labelled_runs(api):
+    client, _, d = api
+    assert client.post("/api/storage/cleanup", json={"older_than_days": 0}).json()["runs"] == 1 and d.exists()
+    client.put(f"/api/runs/{RUN}/labels", json={"tags": ["keep"]})
+    assert client.post("/api/storage/cleanup", json={"older_than_days": 0, "delete": True}).json()["runs"] == 0 and d.exists()
+    client.put(f"/api/runs/{RUN}/labels", json={"tags": []})
+    assert client.post("/api/storage/cleanup", json={"older_than_days": 0, "delete": True}).json()["runs"] == 1 and not d.exists()
+
+
+def test_health(api):
+    client, _, _ = api
+    h = client.get("/api/health").json()
+    assert h["memory"]["used"] < h["memory"]["total"] and h["runs"]["count"] == 1 and len(h["services"]) == 2
