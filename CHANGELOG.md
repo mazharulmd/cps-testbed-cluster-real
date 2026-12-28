@@ -10,6 +10,7 @@
 
 ### Added
 
+- **One-command installation** on a new Ubuntu 24.04: `./install.sh` checks the machine first, shows its progress, goes on after an interruption, and ends with a PASS/FAIL list (`./verify.sh`, `sudo cps-verify`) and the next steps. The number of compile jobs follows the memory. The versions of the dashboard palettes are fixed.
 - **Dynamic simulations** come first on the dashboard: ready-made scenarios for IEEE 39 and 118, and charts of rotor angles, speeds, power and voltage transients in *Live* and *Results*, with a statement whether the generators stay in step. New settings: integration step, inertia, damping, regulator gain, governors (`dynamics:` in scenario files; `--inertia`, `--damping`, `--avr-gain`, `--governors`). Studies can vary them and the fault clearing time. The defaults change nothing.
 - Dashboard page **Guide** for new users, with a sample dynamic experiment to start by one click. It is the first tab and the start page.
 - Dashboard page **Builder**: an experiment put together from blocks by drag and drop, checked while editing, saved in the browser or as a scenario file.

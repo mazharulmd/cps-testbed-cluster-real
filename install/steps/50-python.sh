@@ -4,6 +4,8 @@
 source "$(dirname "$0")/common.sh"
 req=${1:?requirements.txt}
 log "Python environment in $PREFIX/venv"
-[ -x "$PREFIX/venv/bin/python" ] || python3 -m venv "$PREFIX/venv"
-"$PREFIX/venv/bin/pip" install --no-cache-dir --upgrade pip >/dev/null
+if ! "$PREFIX/venv/bin/python" -m pip --version >/dev/null 2>&1; then
+  python3 -m venv --clear "$PREFIX/venv"
+  "$PREFIX/venv/bin/pip" install --no-cache-dir --upgrade pip >/dev/null
+fi
 "$PREFIX/venv/bin/pip" install --no-cache-dir -r "$req"

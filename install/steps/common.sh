@@ -10,3 +10,4 @@ HELICS_VERSION=3.6.1
 NS3_TAG=${NS3_TAG:-ns-3.48}
 NODE_RED_VERSION=4.1.11
 log() { echo "[cps-install] $*"; }
+fetch() { wget -q --tries=5 --timeout=60 --retry-connrefused "$1"; }

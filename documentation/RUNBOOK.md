@@ -9,9 +9,9 @@ installation details are in [install.md](install.md) and the cluster in [cluster
 Requirements: x86-64, 4+ cores, 8 GB RAM, 15 GB disk, internet access during the build.
 
 ```bash
-git clone https://github.com/mazharulmd/cps-testbed-cluster.git
-cd cps-testbed-cluster
-sudo ./install/install.sh        # builds GridPACK, HELICS, NS-3 from source (about an hour the first time)
+git clone https://github.com/mazharulmd/cps-testbed-cluster-real.git
+cd cps-testbed-cluster-real
+./install.sh        # builds GridPACK, HELICS, NS-3 from source (about an hour the first time)
 sudo cps-passwd                  # login for the dashboard, the Node-RED editor and the API (user admin)
 ```
 
@@ -29,7 +29,7 @@ What you get:
 | `cps-api.service` | FastAPI backend, port 8080 |
 | `cps-nodered.service` | Node-RED dashboard, port 1880 |
 
-Update later with `git pull && sudo ./install/install.sh` (keeps the data and settings).
+Update later with `git pull && ./install.sh` (keeps the data and settings).
 
 Docker instead: `docker build -f docker/Dockerfile -t cps-testbed-cluster .` then
 `docker compose -f docker/compose.yml up -d`.
@@ -113,7 +113,7 @@ sudo -u cps /opt/cps/venv/bin/python /opt/cps/testbed/tools/plot_profile.py /srv
 
 ## 5. Add cluster nodes
 
-1. On each node: `sudo ./install/install.sh --role node` (same user `cps`, same UID).
+1. On each node: `./install.sh --role node` (same user `cps`, same UID).
 2. Share `/srv/cps` from the head over NFS and mount it at `/srv/cps` on every node
    ([install.md](install.md)).
 3. On the head: **Cluster** page → add each node with its MPI slots (cores for GridPACK) →

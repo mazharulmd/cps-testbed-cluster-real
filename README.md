@@ -28,28 +28,74 @@ models and scenario files, follow running experiments live and study the results
 | **PMU monitor** | Real-time view of simulated, software (IEEE C37.118) or recorded PMUs; monitoring only | `federates/pmu/` |
 | **Dashboard** | Node-RED pages *Guide*, *Experiments*, *Builder*, *Live*, *Inside*, *Results*, *PMU Monitor*, *Cluster*, and the original IEEE 14 console | `node-red/flows.json`, `node-red/public/ui/` |
 
-## Install
+## Quick install on a new Ubuntu 24.04 machine
 
-The testbed builds GridPACK 3.5, HELICS 3.6.1 and NS-3.48 from source (about an hour the
-first time) and installs them under `/opt/cps`. There are two ways, built by the same scripts
-(`install/steps/`):
+For a desktop or a server without a screen; x86-64, 4+ cores, 8 GB memory, 12 GB free disk,
+internet access, and a user who may use `sudo`.
+
+**1. Install** (on the new machine; copy the whole block):
+
+```bash
+sudo apt-get update && sudo apt-get install -y git
+git clone https://github.com/mazharulmd/cps-testbed-cluster-real.git
+cd cps-testbed-cluster-real
+./install.sh
+```
+
+This installs everything: Ubuntu packages, GridPACK, HELICS, NS-3, Python, Node-RED, the dashboard
+and two services that start at boot. The simulators are compiled, so the first time takes from 15 minutes
+to over an hour. At the end a list shows **PASS** or **FAIL** for every part. If it stops
+or the connection breaks, run `./install.sh` again: it goes on with the step that was not finished.
+
+**2. Set the password** (user name `admin`):
+
+```bash
+sudo cps-passwd
+```
+
+**3. Connect.** On the machine itself skip this step. The testbed answers only there, so from **your own computer**
+open a tunnel and leave the window open (replace `user` and `server`):
+
+```bash
+ssh -L 1880:localhost:1880 -L 8080:localhost:8080 user@server
+```
+
+*MobaXterm (Windows):* **Tunneling → New SSH tunnel → Local port forwarding**. Forwarded port
+`1880`; SSH server: your server's address, your user, port `22`; remote server `localhost`, remote port
+`1880`. Save, press ▶. The same once more with port `8080` for the API (the dashboard does not need it).
+
+**4. Open** <http://localhost:1880/dashboard/guide>, log in as `admin`, and press **Run the sample experiment**.
+
+### If something does not work
+
+First run `sudo cps-verify` (or `./verify.sh`): it checks every part and says what to do about each **FAIL**.
+
+| Problem | What to do |
+|---|---|
+| The installation stopped | Run `./install.sh` again. The whole output is in `/var/log/cps-install.log` |
+| "Permission denied" for `./install.sh` | `bash install.sh` |
+| `cps-verify`, `cps-passwd`: command not found | They are in `/usr/local/bin`: `sudo /usr/local/bin/cps-verify`. If the file is missing, the installation has not finished |
+| The browser cannot connect | Is the tunnel window still open? On the server: `systemctl status cps-nodered cps-api` |
+| The tunnel says "Address already in use" | Port 1880 is taken on *your* computer. Use another: `ssh -L 1881:localhost:1880 user@server`, then open `http://localhost:1881/dashboard/guide` |
+| A port is taken on the server | `sudo ss -ltnp \| grep -E ':(1880\|8080) '` shows the program; stop it, then `sudo systemctl restart cps-api cps-nodered` |
+| Old page, missing tabs or logos after an update | Reload without the cache: **Ctrl+Shift+R** (Mac: Cmd+Shift+R) |
+| Compiler stops with "Killed" | Not enough memory: `./install.sh --jobs 1` |
+
+Update later with `git pull && ./install.sh`.
+
+## More about installing
+
+GridPACK 3.5, HELICS 3.6.1 and NS-3.48 are built from source under `/opt/cps`. There are two ways,
+built by the same scripts (`install/steps/`):
 
 ### A. Directly on Ubuntu 24.04 (no containers)
 
-```bash
-git clone https://github.com/mazharulmd/cps-testbed-cluster.git
-cd cps-testbed-cluster
-sudo ./install/install.sh
-```
-
-This installs the software, creates the service user `cps`, writes the settings to
+This is `./install.sh` from above. It creates the service user `cps`, writes the settings to
 `/etc/cps/cps.env` and starts two systemd services, `cps-api` (port 8080) and `cps-nodered`
-(port 1880). Set a login with `sudo cps-passwd` (user `admin`) and open
-`http://localhost:1880/dashboard/guide` (new users start here). By default the testbed answers on the server itself only;
-from another computer use an SSH tunnel (`ssh -L 1880:localhost:1880 user@server`) or HTTPS
-([documentation/install.md](documentation/install.md)).
+(port 1880). Results are in `/srv/cps`. For direct access without a tunnel see *HTTPS* in
+[documentation/install.md](documentation/install.md).
 
-For a cluster, run `sudo ./install/install.sh --role node` on each compute node, share
+For a cluster, run `./install.sh --role node` on each compute node, share
 `/srv/cps` over NFS and list the nodes in `/etc/cps/cps.env` on the head. Details, logins and
 service management: [documentation/install.md](documentation/install.md).
 
@@ -70,8 +116,6 @@ CPS_IMAGE=ghcr.io/mazharulmd/cps-testbed-cluster:latest docker compose -f docker
 ```
 
 The same image runs every role on real machines too: [documentation/cluster.md](documentation/cluster.md).
-
-Requirements: x86-64 machine, 4+ cores, 8 GB RAM, 15 GB disk, internet access during the build.
 
 ## Use
 

@@ -22,15 +22,20 @@ the same software in the same places.
 ## Single server
 
 ```bash
-git clone https://github.com/mazharulmd/cps-testbed-cluster.git
-cd cps-testbed-cluster
-sudo ./install/install.sh
+git clone https://github.com/mazharulmd/cps-testbed-cluster-real.git
+cd cps-testbed-cluster-real
+./install.sh
 ```
 
-The first run takes about an hour, mostly compiling GridPACK, HELICS and NS-3 (`--jobs N`
-limits the parallel compile jobs). At the end the script prints the addresses:
+The first run takes from 15 minutes to over an hour, mostly compiling GridPACK, HELICS and NS-3 (`--jobs N`
+limits the parallel compile jobs; without it, one per 2 GB of memory). Before anything is changed the
+script checks the Ubuntu version, memory, disk and internet access, and that no experiment is running. The output of the steps goes to
+`/var/log/cps-install.log` (`--verbose` shows it). After an interruption run it again: finished steps
+are skipped. At the end it runs `cps-verify`, a PASS/FAIL list of all parts with two short
+experiments; repeat it at any time with `sudo cps-verify` (`--quick`: without the experiments).
+Then it prints the next steps. The addresses:
 
-- Dashboard: `http://<server>:1880/dashboard/experiments`
+- Dashboard: `http://<server>:1880/dashboard/guide`
 - Node-RED editor: `http://<server>:1880`
 - Experiment API and its documentation: `http://<server>:8080/docs`
 
@@ -70,7 +75,7 @@ forwarding*, local 1880 → `localhost:1880` on the server) or from any terminal
 
 ```bash
 ssh -L 1880:localhost:1880 -L 8080:localhost:8080 user@server
-# then open http://localhost:1880/dashboard/experiments
+# then open http://localhost:1880/dashboard/guide
 ```
 
 ### HTTPS
@@ -114,8 +119,8 @@ sudo -u cps cps-run --help
 ### Updating
 
 ```bash
-cd cps-testbed-cluster && git pull
-sudo ./install/install.sh
+cd cps-testbed-cluster-real && git pull
+./install.sh
 ```
 
 The libraries that are already built are kept (GridPACK is rebuilt only when its patches in
@@ -130,8 +135,8 @@ A cluster has one **head** (dashboard, API, HELICS brokers, usually the grid fed
 one or more **compute nodes** (GridPACK MPI ranks, and the NS-3 or control-center federates
 if you place them there).
 
-1. **Install every machine.** On the head `sudo ./install/install.sh`, on each compute node
-   `sudo ./install/install.sh --role node`. All machines need the same user `cps` (the
+1. **Install every machine.** On the head `./install.sh`, on each compute node
+   `./install.sh --role node`. All machines need the same user `cps` (the
    installer creates it; give it the same UID on every machine if the shared directory is NFS
    without ID mapping).
 2. **Share `/srv/cps`.** Export it from the head (or a file server) over NFS and mount it at
@@ -174,7 +179,7 @@ slots are too few for its MPI ranks.
 
 ```bash
 sudo systemctl disable --now cps-api cps-nodered cps-node 2>/dev/null
-sudo rm -f /etc/systemd/system/cps-*.service /usr/local/bin/cps-run /etc/ld.so.conf.d/cps-testbed.conf
+sudo rm -f /etc/systemd/system/cps-*.service /usr/local/bin/cps-{run,passwd,verify} /etc/ld.so.conf.d/cps-testbed.conf
 sudo ldconfig && sudo systemctl daemon-reload
 sudo rm -rf /opt/cps /etc/cps          # software and settings
 sudo rm -rf /srv/cps                   # results and uploaded grids (keep if you need them)
@@ -182,6 +187,9 @@ sudo userdel -r cps
 ```
 
 ## Troubleshooting
+
+Start with `sudo cps-verify`; it names the part that fails. Common problems of a new installation
+(tunnel, ports, browser cache) are in the [README](../README.md#if-something-does-not-work).
 
 | Problem | What to do |
 |---|---|

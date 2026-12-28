@@ -1,0 +1,133 @@
+#!/bin/bash
+# Check an installed testbed and print a PASS/FAIL list. Changes nothing.
+#
+#   sudo cps-verify            everything, with two short experiments (about 15 s)
+#   sudo cps-verify --quick    without the experiments
+#
+# Exit code 0: nothing failed.
+set -uo pipefail
+QUICK=0
+case "${1:-}" in
+  --quick) QUICK=1 ;;
+  "") ;;
+  -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+  *) echo "unknown option $1"; exit 2 ;;
+esac
+[ "$(id -u)" = 0 ] || { echo "run with sudo"; exit 1; }
+P=/opt/cps; ENV=/etc/cps/cps.env
+if [ -t 1 ]; then G=$'\e[32m' R=$'\e[31m' Y=$'\e[33m' N=$'\e[0m'; else G= R= Y= N=; fi
+passed=0; failed=0
+pass() { printf '  %s[PASS]%s %s\n' "$G" "$N" "$1"; passed=$((passed + 1)); }
+fail() { printf '  %s[FAIL]%s %s\n' "$R" "$N" "$1"; [ -z "${2:-}" ] || printf '         -> %s\n' "$2"; failed=$((failed + 1)); }
+note() { printf '  %s[NOTE]%s %s\n' "$Y" "$N" "$1"; }
+setting() { local v; v=$(grep -E "^$1=" "$ENV" 2>/dev/null | tail -n 1 | cut -d= -f2-); echo "${v:-$2}"; }
+again="run ./install.sh again; details in /var/log/cps-install.log"
+# program NAME FILE: it is there and finds its libraries
+program() {
+  local lost
+  [ -x "$2" ] || { fail "$1: $2 is missing" "$again"; return; }
+  lost=$(ldd "$2" 2>/dev/null | awk '/not found/ {print $1}' | sort -u | tr '\n' ' ')
+  if [ -n "$lost" ]; then fail "$1: libraries not found: $lost" "sudo ldconfig, then $again"; else pass "$1"; fi
+}
+
+echo "CPS testbed check"
+[ -f "$ENV" ] || { fail "$ENV is missing: the testbed is not installed" "./install.sh"; exit 1; }
+ROLE=$(setting CPS_ROLE head); SHARED=$(setting CPS_SHARED /srv/cps)
+
+echo "Programs"
+. /etc/os-release
+if [ "${VERSION_ID:-}" = 24.04 ]; then pass "Ubuntu 24.04"; else note "written for Ubuntu 24.04, this is ${PRETTY_NAME:-unknown}"; fi
+program "GridPACK power flow (pf_server)" $P/gridpack/bin/pf_server
+program "GridPACK dynamic simulation (dsf_server)" $P/gridpack/bin/dsf_server
+program "HELICS broker" $P/helics/bin/helics_broker
+program "NS-3 network federate" "$(readlink -f $P/ns-3/helicstest)"
+if err=$($P/venv/bin/python -c 'import helics, numpy, scipy, fastapi, uvicorn, yaml, pydantic, matplotlib; helics.helicsGetVersion()' 2>&1) && $P/venv/bin/python -m pip check >/dev/null 2>&1; then
+  pass "Python environment ($($P/venv/bin/python -c 'import sys; print(sys.version.split()[0])'), HELICS, NumPy, FastAPI)"
+else fail "Python environment: $(echo "$err" | tail -n 1)" "$again"; fi
+
+if [ "$ROLE" = head ]; then
+  if v=$(/usr/local/bin/node-red --version 2>/dev/null | head -n 1) && [ -n "$v" ]; then pass "$v on Node.js $(node --version)"; else fail "Node-RED does not start" "$again"; fi
+  if [ -f $P/node-red/node_modules/@flowfuse/node-red-dashboard/package.json ]; then
+    pass "Dashboard palette $(node -p "require('$P/node-red/node_modules/@flowfuse/node-red-dashboard/package.json').version")"
+  else fail "Dashboard palette is missing" "$again"; fi
+  SERVICES="cps-api cps-nodered"
+else SERVICES=cps-node; fi
+
+echo "Services"
+systemd=0; [ -d /run/systemd/system ] && systemd=1
+if [ $systemd = 0 ]; then note "no systemd here: the services were not set up"; else
+  for s in $SERVICES; do
+    if ! systemctl is-active -q "$s"; then fail "$s is not running" "journalctl -u $s -n 50"
+    elif ! systemctl is-enabled -q "$s"; then fail "$s runs, but does not start at boot" "sudo systemctl enable $s"
+    else pass "$s runs, and starts at boot"; fi
+  done
+fi
+if runuser -u cps -- test -w "$SHARED/runs"; then pass "Results folder $SHARED/runs is writable"; else fail "user cps cannot write to $SHARED/runs" "sudo chown cps:cps $SHARED/runs"; fi
+
+if [ "$ROLE" = head ] && [ $systemd = 1 ]; then
+  echo "Dashboard and API"
+  # answers of both ports, with the login if there is one (it goes through the environment, not the command line)
+  while IFS=$'\t' read -r state text hint; do
+    case "$state" in pass) pass "$text" ;; fail) fail "$text" "$hint" ;; esac
+  done < <(U=$(setting CPS_WEB_USER admin) W=$(setting CPS_WEB_PASSWORD "") NU=$(setting NODERED_ADMIN_USER admin) H=$(setting CPS_LISTEN 127.0.0.1) $P/venv/bin/python - <<'PY'
+import base64, json, os, re, time, urllib.error, urllib.request
+E = os.environ
+host = "127.0.0.1" if E["H"] in ("", "0.0.0.0", "localhost") else E["H"]
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+def get(port, path, user):
+    req = urllib.request.Request(f"http://{host}:{port}{path}")
+    if E["W"]:
+        req.add_header("Authorization", "Basic " + base64.b64encode(f"{user}:{E['W']}".encode()).decode())
+    with opener.open(req, timeout=20) as r:
+        return r.read()
+def check(text, unit, f):
+    problem = ""
+    for _ in range(30):                     # the services need some seconds after a start
+        try:
+            f(); print("pass", text, "", sep="\t", flush=True); return
+        except urllib.error.HTTPError as e:
+            problem = "the login is refused; set it again: sudo cps-passwd" if e.code == 401 else f"answer {e.code}"
+            if e.code == 401: break
+        except Exception as e:
+            problem = str(e) or type(e).__name__
+        time.sleep(1)
+    print("fail", f"{text}: {problem}".replace("\t", " ").replace("\n", " "), f"journalctl -u {unit} -n 50; who uses the port: sudo ss -ltnp", sep="\t", flush=True)
+def catalogue(port, path, user):
+    assert json.loads(get(port, path, user))["scenarios"], "no scenarios"
+check("Port 8080: experiment API", "cps-api", lambda: catalogue(8080, "/api/catalog", E["U"]))
+check("Port 1880: dashboard", "cps-nodered", lambda: get(1880, "/dashboard/", E["NU"]))
+def files():
+    for f in ("cps-lab.png", "beprc.png", "nsu.png", "ui/views.css", "ui/guide.js", "ui/builder.js", "ui/dynamics.js"):
+        assert get(1880, "/branding/" + f, E["NU"]), f
+check("Logos and page scripts", "cps-nodered", files)
+def flows():
+    bar = next(n for n in json.load(open("/opt/cps/node-red/flows.json")) if n["id"] == "cps_brand_bar")["format"]
+    pages = re.findall(r"/dashboard/(\w+)'", bar)
+    assert {"guide", "experiments", "builder", "live", "results"} <= set(pages), "pages are missing: " + " ".join(pages)
+    assert 0 < bar.index("beprc.png") < bar.index("nsu.png"), "logos"
+check("Top bar with all pages (Guide, Experiments, Builder, Live, ...)", "cps-nodered", flows)
+check("Dashboard reaches the API", "cps-nodered", lambda: catalogue(1880, "/cps/api/catalog", E["NU"]))
+PY
+)
+fi
+
+if [ $QUICK = 0 ] && [ "$ROLE" = head ]; then
+  echo "Test experiments (GridPACK + HELICS + NS-3 + control center)"
+  tmp=$(mktemp -d "$SHARED/.verify.XXXXXX") && chown cps:cps "$tmp" && trap 'rm -rf "$tmp"' EXIT
+  try() {       # try NAME OPTIONS...
+    local n=$1; shift
+    (cd "$tmp" && timeout 180 runuser -u cps -- /usr/local/bin/cps-run --name "$n" --out "$tmp/$n" --mpi-np 1 "$@" > "$tmp/$n.log" 2>&1; echo $? > "$tmp/$n.code")
+  }
+  mkdir "$tmp/qss" "$tmp/dynamic" && chown cps:cps "$tmp/qss" "$tmp/dynamic"
+  try qss --case 14 --duration 2
+  try dynamic --case 39 --mode dynamic --duration 2 --event fault:16:0.1:1
+  for n in qss dynamic; do
+    text="IEEE 14, power flow"; [ $n = qss ] || text="IEEE 39, dynamic simulation with a short circuit"
+    if [ "$(cat "$tmp/$n.code")" = 0 ] && ls "$tmp/$n"/*/summary.json >/dev/null 2>&1; then pass "$text"
+    else fail "$text: $(grep -v '^ *$' "$tmp/$n.log" | tail -n 1 | cut -c1-200)" "sudo -u cps cps-run --case 14 --duration 2"; fi
+  done
+fi
+
+if [ "$ROLE" = head ] && [ -z "$(setting CPS_WEB_PASSWORD "")" ]; then note "No password is set yet: sudo cps-passwd"; fi
+echo
+if [ $failed = 0 ]; then echo "${G}All $passed checks passed.${N}"; else echo "${R}$failed of $((passed + failed)) checks failed.${N}"; exit 1; fi

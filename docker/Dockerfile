@@ -25,7 +25,7 @@ COPY install/steps/40-ns3.sh /tmp/steps/
 RUN /tmp/steps/40-ns3.sh
 COPY install/steps/50-python.sh requirements.txt /tmp/steps/
 RUN /tmp/steps/50-python.sh /tmp/steps/requirements.txt
-COPY install/steps/60-nodered.sh node-red/package.json /tmp/steps/
+COPY install/steps/60-nodered.sh node-red/package.json node-red/package-lock.json /tmp/steps/
 RUN /tmp/steps/60-nodered.sh /tmp/steps/package.json
 
 # OpenSSH for MPI and remote federates between containers (keys are created at start-up)
