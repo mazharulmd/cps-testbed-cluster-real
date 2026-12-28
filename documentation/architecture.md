@@ -59,6 +59,22 @@ each browser tab has its own selection. The proxy adds the API's login, passes o
 paths the dashboard needs, and requires the header `X-CPS` for changes, which other web sites
 cannot send.
 
+## Dynamic simulations
+
+`cpslib/dynamics.py` makes the machine data (`.dyr`) for GridPACK: the grid's own file, or typical
+values. The experiment's `dynamics:` settings are applied there (`tuned`), so GridPACK needs no change.
+`cpslib/response.py` turns speeds, rotor angles and voltages into the curves and figures of the
+dashboard, for the live view (from the observer) and for finished runs (`/api/runs/<id>/dynamics`) alike.
+A machine counts as out of step when it is more than 180° away from the centre of inertia.
+
+## The Builder page
+
+The testbed always runs one loop: grid, PMUs, network, control center, and back. Free wiring as in
+Node-RED's editor would therefore allow many pictures that mean nothing. The Builder
+(`node-red/public/ui/builder.js`) has fixed stages instead; blocks are dragged into them, ordered,
+switched off and configured. The result is an ordinary scenario file: `scenario.js` makes it for the
+form and the Builder, `POST /api/scenarios/check` checks it as before a run, `POST /api/scenarios` runs it.
+
 ## Adding an attack
 
 1. Plan and counters: `run_experiment.py` (option, `build_configs`) and the behaviour in

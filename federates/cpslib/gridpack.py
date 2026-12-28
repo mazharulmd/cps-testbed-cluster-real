@@ -240,12 +240,12 @@ class GridPackDynamicSolver(_MPIServer):
     setpoints move the exciters' voltage references by the same amount."""
 
     def __init__(self, net, topo, workdir, grid_dir, duration, step, event=None, np_=1,
-                 hostfile=None, max_dt=0.005, log=None, qlim=True):
+                 hostfile=None, max_dt=0.005, log=None, qlim=True, tuning=None):
         self.net, self.topo, self.dir = net, topo, os.path.abspath(workdir)
         os.makedirs(self.dir, exist_ok=True)
         # integration step: the largest that fits a whole number of times into a grid step
         self.dt = step / max(1, math.ceil(step / max_dt - 1e-9))
-        dyr, machines, self.machine_info = machine_data(topo, grid_dir)
+        dyr, machines, self.machine_info = machine_data(topo, grid_dir, tuning)
         raw, dyr_path = os.path.join(self.dir, "case.raw"), os.path.join(self.dir, "case.dyr")
         # The initial operating point comes from the testbed's own solver. GridPACK switches
         # generators to their reactive limits but never back; on IEEE 39 that cascades until its

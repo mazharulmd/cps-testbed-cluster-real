@@ -50,11 +50,11 @@ def main(cfg_path):
             sys.exit("[GRID] dynamic mode needs GridPACK's dsf_server (CPS_DSF_SERVER)")
         solver = GridPackDynamicSolver(net, topo, os.path.join(out, "gridpack"), cfg.get("grid_dir"),
                                        T, dt, events, mpi.get("np", 1), mpi.get("hostfile"),
-                                       cfg.get("dyn_step", 0.005), qlim=qlim)
+                                       cfg.get("dyn_step", 0.005), qlim=qlim, tuning=cfg.get("machines"))
         print(f"[GRID] GridPACK dsf_server: {solver.ready.get('nranks')} MPI ranks, {solver.ready.get('ngen')} "
               f"machines ({solver.machine_info['source']}), integration step {1000 * solver.dt:.3f} ms, "
               f"setup {solver.setup_s:.2f} s", flush=True)
-        json.dump(dict(solver.machine_info, dt=solver.dt), open(os.path.join(out, "dynamics.json"), "w"), indent=1)
+        json.dump(dict(solver.machine_info, dt=solver.dt, inertia={f"{b}_{g}": round(x, 3) for (b, g), x in solver.inertia.items()}), open(os.path.join(out, "dynamics.json"), "w"), indent=1)
     elif cfg["solver"] == "gridpack":
         if server_available():
             # one MPI job for the whole run, started before joining HELICS (partitioning takes a while)
@@ -243,7 +243,8 @@ def main(cfg_path):
                         + [f"{x:.5f}" for x in fg] + [f"{g['angle']:.3f}" for g in gens] + [f"{g['p']:.4f}" for g in gens])
             status.update(freq_coi=round(coi, 5), freq_min=round(lo[0], 5), freq_max=round(hi[0], 5),
                           angle_spread=round(spread, 3),
-                          gens=[{"bus": g["bus"], "f": round(x, 5), "angle": round(g["angle"], 3), "online": g["online"]}
+                          gens=[{"bus": g["bus"], "id": g["id"], "f": round(x, 5), "angle": round(g["angle"], 3), "p": round(g["p"], 4),
+                                 "h": round(solver.inertia.get((g["bus"], str(g["id"])), 1.0), 3), "online": g["online"]}
                                 for g, x in zip(gens, fg)])
         sw.writerow([t, used, ok, it, f"{pd.sum():.2f}", f"{vm.max():.5f}", net.bus_ids[int(vm.argmax())],
                      f"{vm.min():.5f}", net.bus_ids[int(vm.argmin())], f"{1000 * t_solve:.2f}",

@@ -71,7 +71,41 @@ ATTACKS = {k: {"group": g, "name": n, "text": t, "expect": e, "fields": f.split(
 
 _AVR = {"type": "avr_fault", "bus": 49, "vset": 1.12, "t": 4}
 # title, level, what happens, what to look for, scenario file content
+_SHORT = {"type": "bus_fault", "bus": 16, "duration": 0.1, "t": 3}
+_REG = {"type": "avr_fault", "bus": 30, "vset": 1.12, "t": 3}
+_DYN = {"grid": "ieee39", "mode": "dynamic", "duration": 15}
 SCENARIOS = [
+    ("Short circuit", "basic", "A three-phase fault at bus 16, cleared after 0.1 s.",
+     "The rotor angles swing up to about 90 degrees and settle; the frequency returns to 60 Hz.",
+     {"name": "short-circuit-39", **_DYN, "event": _SHORT}),
+    ("Fault cleared too late", "medium", "The same fault, but protection needs 0.2 s instead of 0.1 s.",
+     "The first generator passes 180 degrees at about 3.9 s: machines fall out of step. Try 0.15 s to find the limit.",
+     {"name": "late-clearing-39", **_DYN, "event": dict(_SHORT, duration=0.2)}),
+    ("Loss of a power plant", "basic", "Generator 32 (650 MW) trips.",
+     "The frequency falls to about 59.4 Hz until the governors catch it; it stays below 60 Hz.",
+     {"name": "gen-trip-39", **_DYN, "event": {"type": "gen_trip", "bus": 32, "t": 3}}),
+    ("The same loss with little inertia", "medium", "The machines have 40% of their inertia, as in a grid with much solar and wind power.",
+     "The frequency falls about 2.5 times as fast and reaches its lowest point earlier and deeper. Compare both runs on the Results page.",
+     {"name": "low-inertia-39", **_DYN, "event": {"type": "gen_trip", "bus": 32, "t": 3}, "dynamics": {"inertia": 0.4}}),
+    ("Voltage regulator fault", "basic", "The regulator of generator 30 jumps to 1.12 pu.",
+     "The voltage rises over seconds, not at once. The control center brings it back; it is outside the limits for about 3 s.",
+     {"name": "regulator-39", **_DYN, "event": _REG}),
+    ("Delay attack during a fault", "medium", "The same regulator fault, while an attacker delays the PMU data around bus 30.",
+     "The control center is blind and holds back: the voltage climbs to about 1.16 pu and stays high for 10 s instead of 3 s.",
+     {"name": "blind-39", **_DYN, "event": _REG, "attack": {"type": "delay", "target": 30, "start": 2, "end": 12}}),
+    ("Short circuit in the IEEE 118 grid", "basic", "A three-phase fault at bus 49 of a grid with 54 machines, cleared after 0.1 s.",
+     "The large grid settles quickly; voltages are back within the limits after about 1.7 s. Machine data are typical values.",
+     {"name": "short-circuit-118", "grid": "ieee118", "mode": "dynamic", "duration": 12, "event": dict(_SHORT, bus=49)}),
+    ("Loss of a power plant in the IEEE 118 grid", "medium", "Generator 10 (450 MW) trips.",
+     "The frequency falls to about 59.4 Hz; some voltages stay outside the limits.",
+     {"name": "gen-trip-118", "grid": "ieee118", "mode": "dynamic", "duration": 15, "event": {"type": "gen_trip", "bus": 10, "t": 3}}),
+    ("Short circuit on a poor network", "medium", "The same fault while 20% of all PMU frames get lost.",
+     "Almost no set of measurements is complete, so the control center rarely sees the whole grid and holds most commands. The machines still settle by themselves.",
+     {"name": "fault-loss-39", **_DYN, "event": _SHORT, "network": {"loss": 0.2}}),
+    ("Hidden line outage", "advanced", "Line 16-17 trips, but the PMUs are made to report it as closed.",
+     "The outage looks like bad data: correct PMUs are removed and the grid is no longer observable.",
+     {"name": "hidden-outage", "grid": "ieee39", "mode": "dynamic", "duration": 10, "pmu": {"placement": "redundant"},
+      "event": {"type": "line_trip", "bus": 16, "to": 17, "t": 3}, "attack": {"type": "status-fake", "line": [16, 17], "status": "closed", "start": 3, "end": 8}}),
     ("Voltage control works", "basic", "The voltage regulator of generator 49 fails and drives the voltage to 1.12 pu.",
      "The control center sees it and sends a corrected setpoint within 0.5 s.",
      {"name": "avr-fault", "grid": "ieee118", "qlim": False, "event": _AVR}),
@@ -101,21 +135,12 @@ SCENARIOS = [
     ("Hacked smart loads", "medium", "All loads rise by 40% at once and switch on and off.",
      "Voltages sag in the real grid: this is not a false measurement, and the control center has to react.",
      {"name": "load-altering", "grid": "ieee118", "qlim": False, "attack": {"type": "load-alter", "load_pct": 40, "switch_s": 1.5, "start": 3, "end": 9}}),
-    ("Short circuit", "basic", "A three-phase fault at bus 16, cleared after 0.1 s.",
-     "Rotor angles swing and settle; the frequency returns close to 60 Hz.",
-     {"name": "fault-39", "grid": "ieee39", "mode": "dynamic", "duration": 15, "event": {"type": "bus_fault", "bus": 16, "duration": 0.1, "t": 3}}),
-    ("Loss of a power plant", "basic", "Generator 32 (650 MW) trips.", "The frequency falls and governors catch it.",
-     {"name": "gen-trip-39", "grid": "ieee39", "mode": "dynamic", "duration": 15, "event": {"type": "gen_trip", "bus": 32, "t": 3}}),
-    ("Hidden line outage", "advanced", "Line 16-17 trips, but the PMUs are made to report it as closed.",
-     "The outage looks like bad data: correct PMUs are removed and the grid is no longer observable.",
-     {"name": "hidden-outage", "grid": "ieee39", "mode": "dynamic", "duration": 10, "pmu": {"placement": "redundant"},
-      "event": {"type": "line_trip", "bus": 16, "to": 17, "t": 3}, "attack": {"type": "status-fake", "line": [16, 17], "status": "closed", "start": 3, "end": 8}}),
     ("Attack in three stages", "advanced", "First delayed frames, then a forged setpoint, then a stealthy attack that hides it.",
      "Follow the stages on the timeline: which are found, how fast, and by which test?",
      {"name": "three-stages", "grid": "ieee118", "qlim": False, "duration": 16, "attack": {"type": "delay", "target": 49, "start": 2, "end": 5},
       "more_attacks": [{"type": "cmd-inject", "target": 49, "vset": 1.12, "start": 6, "end": 7}, {"type": "coordinated", "target": 66, "vset": 1.12, "start": 9, "end": 14}]}),
 ]
-SCENARIOS = [{"title": t, "level": l, "text": x, "expect": e, "scenario": s} for t, l, x, e, s in SCENARIOS]
+SCENARIOS = [{"title": t, "level": l, "text": x, "expect": e, "scenario": s, "dynamic": s.get("mode") == "dynamic"} for t, l, x, e, s in SCENARIOS]
 
 
 def catalog():
@@ -133,8 +158,8 @@ def markdown():
         out.append("")
     out += ["## Settings", "", "| Setting | Meaning | Default |", "|---|---|---|"]
     out += [f"| `{k}` | {f['label']}{'. ' + f['help'] if 'help' in f else ''} | {f.get('default', 'automatic')} |" for k, f in FIELDS.items()]
-    out += ["", "## Ready-made scenarios", "", "| Scenario | Level | What happens | What to look for |", "|---|---|---|---|"]
-    out += [f"| {s['title']} | {s['level']} | {s['text']} | {s['expect']} |" for s in SCENARIOS]
+    out += ["", "## Ready-made scenarios", "", "| Scenario | Simulation | Level | What happens | What to look for |", "|---|---|---|---|---|"]
+    out += [f"| {s['title']} | {'dynamic' if s['dynamic'] else 'quasi-steady'} | {s['level']} | {s['text']} | {s['expect']} |" for s in SCENARIOS]
     return "\n".join(out) + "\n"
 
 

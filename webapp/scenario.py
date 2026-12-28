@@ -119,6 +119,15 @@ class Attack(Strict):
         return self
 
 
+class Dynamics(Strict):
+    """mode: dynamic. The defaults leave the machine data of the grid as they are."""
+    step_ms: float = Field(5, ge=0.5, le=10)            # largest integration step
+    inertia: float = Field(1, ge=0.1, le=5)             # factor on every inertia constant H
+    damping: float = Field(0, ge=0, le=50)              # added to every machine, pu torque per pu speed
+    avr_gain: float = Field(1, ge=0.1, le=3)            # factor on every voltage regulator's gain
+    governors: bool = True                              # turbine speed governors
+
+
 class Control(Strict):
     bdd: bool = True
     voltage_control: bool = True
@@ -145,6 +154,7 @@ class Scenario(Strict):
     more_events: List[Event] = Field([], max_length=20)      # multi-stage scenarios
     more_attacks: List[Attack] = Field([], max_length=20)
     control: Control = Control()
+    dynamics: Dynamics = Dynamics()
     qlim: bool = True
     realtime: bool = False                                   # run at the speed of the clock
 
@@ -172,7 +182,9 @@ class Scenario(Strict):
         """Fields of the experiment API's RunRequest."""
         return {
             "case": self.grid, "name": self.name, "duration": self.duration, "mode": self.mode,
-            "grid_step": self.grid_step,
+            "grid_step": self.grid_step, "dyn_step": self.dynamics.step_ms / 1000, "inertia": self.dynamics.inertia,
+            "damping": self.dynamics.damping, "avr_gain": self.dynamics.avr_gain,
+            "governors": "on" if self.dynamics.governors else "off",
             "rate": self.pmu.rate, "solver": self.solver, "mpi_np": self.mpi_np,
             "placement": 1 if self.pmu.placement == "minimum" else 2,
             "latency": self.network.latency_ms, "latency_spread": self.network.latency_spread,

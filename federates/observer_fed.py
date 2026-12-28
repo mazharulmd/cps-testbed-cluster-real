@@ -14,7 +14,7 @@ import json, os, sys, time
 import helics as h
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from cpslib import alarms, detectors, timeline
+from cpslib import alarms, detectors, response, timeline
 from cpslib.inside import Inside
 
 
@@ -57,6 +57,7 @@ def main(cfg_path):
     freq = []             # dynamic mode: (t, f centre of inertia, f min, f max) per grid step
     spread = []           # dynamic mode: (t, rotor angle spread) per grid step
     gens_last = []
+    gen_hist = []         # dynamic mode: (t, generator states) per grid step
     live_path = os.path.join(out, "live.json")
     watch_path = os.path.join(out, "watch.json")
     last_write, t = 0.0, 0.0
@@ -103,6 +104,7 @@ def main(cfg_path):
             "operator_alarms": alarms.from_sets(sets, a["vmin"], a["vmax"]),
             "truth_max": max_true[::gstep],
             "freq": freq[::gstep], "angle_spread": spread[::gstep], "gens": gens_last,
+            "dynamics": response.from_live(gen_hist, truth, bus_ids, a) if gen_hist else None,
             "est_max": [[s["t"], s["max_v"]] for s in sets[::step]],
             "chi2": [[s["t"], s["J"], s["thr"], s["alarm"]] for s in sets[::step]],
             "checks": [{"id": n, "title": title, "points": [[s["t"], s["checks"][n][0]] for s in sets[::step] if s.get("checks")]}
@@ -136,6 +138,7 @@ def main(cfg_path):
                 freq.append([g["t"], g["freq_coi"], g["freq_min"], g["freq_max"]])
                 spread.append([g["t"], g["angle_spread"]])
                 gens_last = g.get("gens", [])
+                gen_hist.append((g["t"], gens_last))
             for c in g.get("applied", []):
                 if c.get("reason", "").startswith("event"):
                     events.append(dict(c, applied_t=g["t"]))

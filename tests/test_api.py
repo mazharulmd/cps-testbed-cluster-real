@@ -189,3 +189,32 @@ def test_services_listen_on_this_computer_by_default(repo_root):
         unit = (repo_root / f"install/systemd/{name}.service").read_text()
         assert unit.index("Environment=CPS_LISTEN=127.0.0.1") < unit.index("EnvironmentFile=")       # the file wins
     assert "0.0.0.0" not in (repo_root / "install/systemd/cps-api.service").read_text()
+
+
+def test_scenario_check_queues_nothing(api):
+    client, app, _ = api
+    check = lambda text: client.post("/api/scenarios/check", json={"filename": "f", "content": text})
+    r = check("name: a\ngrid: ieee39\nmode: dynamic\nevent: {type: gen_trip, bus: 32, t: 2}\ndynamics: {inertia: 0.5}")
+    assert r.status_code == 200 and r.json()["scenarios"][0]["dynamics"] == {"inertia": 0.5}
+    assert "not a generator bus" in check("grid: ieee39\nmode: dynamic\nevent: {type: gen_trip, bus: 16, t: 2}").json()["detail"]
+    assert check("grid: ieee39\ndynamics: {inertia: 0}").status_code == 422
+    assert not app.jobs
+
+
+def test_machine_data_and_dynamics_of_a_run(api):
+    client, _, d = api
+    m = client.get("/api/grids/ieee39/machines").json()
+    assert len(m["machines"]) == 10 and not any(x["typical"] for x in m["machines"])
+    assert all(x["typical"] for x in client.get("/api/grids/ieee118/machines").json()["machines"])
+    assert client.get(f"/api/runs/{RUN}/dynamics").status_code == 404
+    (d / "grid_dynamics.csv").write_text("t,f_g1_1,f_g2_1,angle_g1_1,angle_g2_1,p_g1_1,p_g2_1\n0,60,60,10,0,1,1\n1,59.9,59.9,12,0,1,1\n2,59.8,59.8,11,0,1,1\n")
+    r = client.get(f"/api/runs/{RUN}/dynamics").json()
+    assert [g["name"] for g in r["generators"]] == ["G1", "G2"] and r["measures"]["f_low"] == 59.8
+
+
+def test_dashboard_has_guide_and_builder(repo_root):
+    nodes = {n["id"]: n for n in json.loads((repo_root / "node-red/flows.json").read_text())}
+    pages = sorted((n for n in nodes.values() if n["type"] == "ui-page"), key=lambda n: n["order"])
+    assert len({p["order"] for p in pages}) == len(pages) and pages[0]["path"] == "/guide"
+    bar = nodes["cps_brand_bar"]["format"]
+    assert all(f"/dashboard{p['path']}'" in bar for p in pages)

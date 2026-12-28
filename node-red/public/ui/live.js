@@ -4,13 +4,14 @@ import { Sync } from './chart.js'
 import { gridView } from './grid.js'
 import { alarmPanel } from './alarms.js'
 import { runCharts, profileChart } from './results.js'
+import { responsePanel } from './dynamics.js'
 
 export function mount (root) {
   let run = mine.get('live.run'); let bus = mine.get('live.bus'); let sig = ''; let timer = null; let alive = true
   let view = null; let shown = null; let busy = false; let sync = new Sync(); let alarmsAt = 0
-  const head = h('div'); const alarms = alarmPanel(); const grid = h('div'); const prof = h('div'); const cmds = h('div'); const figs = h('div', { class: 'cps-figs' })
+  const head = h('div'); const alarms = alarmPanel(); const resp = responsePanel(); const respBox = section('Dynamic response', resp.el); respBox.hidden = true; const grid = h('div'); const prof = h('div'); const cmds = h('div'); const figs = h('div', { class: 'cps-figs' })
   const input = h('input', { type: 'number', min: 1, class: 'cps-tin', 'aria-label': 'Bus to plot', onchange: () => pick(Number(input.value)) })
-  root.replaceChildren(section('Running experiment', head), section('Alarms', alarms.el), section('Grid now', grid, prof),
+  root.replaceChildren(section('Running experiment', head), respBox, section('Alarms', alarms.el), section('Grid now', grid, prof),
     section('Charts so far', h('div', { class: 'cps-bar' }, h('label', null, 'Voltage of bus ', input)), figs), section('Events and commands', h('div', { class: 'cps-runs' }, cmds)))
   const pick = (b) => { if (!b) return; bus = b; mine.set('live.bus', b); sig = ''; tick() }
 
@@ -18,6 +19,12 @@ export function mount (root) {
     if (busy || !alive) return
     busy = true
     try {
+      const job = mine.get('live.job')         // started in this tab; its run gets a name a moment later
+      if (job) {
+        const j = (await api('/api/jobs')).find((x) => x.id === job)
+        if (j && j.run_id) { run = j.run_id; mine.set('live.run', run) }
+        if (!j || j.run_id || !['queued', 'running'].includes(j.status)) mine.set('live.job', null)
+      }
       const q = new URLSearchParams(); if (run) q.set('run', run); if (bus) q.set('bus', bus)
       const { live: L, active } = await api('/api/live?' + q)
       if (!alive) return
@@ -27,7 +34,7 @@ export function mount (root) {
       if (now === sig) return
       sig = now
       if (shown !== L.run_id) {
-        sync = new Sync(); view = null; alarmsAt = 0
+        sync = new Sync(); view = null; alarmsAt = 0; resp.reset()
         try {
           const meta = (await api('/api/runs/' + L.run_id + '/setup'))
           const drawing = await api('/api/grids/' + meta.grid + '/drawing')
@@ -60,7 +67,9 @@ export function mount (root) {
       prof.replaceChildren(profileChart(p, L.vmin, L.vmax))
     }
     const events = L.events.map((e) => ({ t: e.applied_t, kind: 'event', text: e.reason.replace('event: ', '') })).concat(L.commands.filter((c) => c.applied_t != null).map((c) => ({ t: c.applied_t, kind: 'command', text: `generator ${c.gen_bus} set to ${c.vset} pu` })))
-    if (!figs.matches(':hover') || L.done || !figs.childNodes.length) { sync.clear(); figs.replaceChildren(...runCharts(L, sync, events, [0, L.duration])) }
+    if (!figs.matches(':hover') || L.done || !figs.childNodes.length) { sync.members = new Set([...sync.members].filter((m) => m.keep)); figs.replaceChildren(...runCharts(L, sync, events, [0, L.duration])) }
+    respBox.hidden = !L.dynamics
+    if (L.dynamics && (!resp.el.matches(':hover') || L.done || !resp.el.childNodes.length)) resp.show(L.dynamics, { sync, events, xrange: [0, L.duration], bands: L.attack_windows || [] })
     cmds.replaceChildren(table([{ label: 'Kind', get: (r) => r.kind }, { label: 'Generator', right: true, get: (r) => r.gen_bus }, { label: 'Setpoint (pu)', right: true, get: (r) => r.vset }, { label: 'Issued (s)', right: true, get: (r) => r.issued_t == null ? '' : num(r.issued_t, 3) },
       { label: 'Delivered (s)', right: true, get: (r) => r.delivered_t == null ? '' : num(r.delivered_t, 3) }, { label: 'Applied (s)', right: true, get: (r) => r.applied_t == null ? 'pending' : num(r.applied_t, 2) }, { label: 'Reason', get: (r) => r.reason }],
     L.events.map((e) => ({ ...e, kind: 'event' })).concat(L.commands.map((c) => ({ ...c, kind: 'command' }))), 'No events or commands yet'))

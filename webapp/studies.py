@@ -7,6 +7,10 @@ import re
 import numpy as np
 from scipy.stats import t as student
 
+def _response(s):
+    return (s.get("dynamics") or {}).get("response") or {}
+
+
 MEASURES = {
     "violation_s": ("Outside the voltage limits (s)", lambda s: s["grid"]["true_violation_time_s"]),
     "chi2_rate": ("Frames with a chi-square alarm in the attack (%)", lambda s: s["attack"].get("detection_rate_pct")),
@@ -18,8 +22,11 @@ MEASURES = {
     "delivery": ("Frames delivered (%)", lambda s: 100 * s["network"]["delivery_ratio"]),
     "error": ("Mean estimation error (pu)", lambda s: s["control_center"]["se_mean_abs_err_pu"]),
     "f_min": ("Lowest frequency (Hz)", lambda s: (s.get("dynamics") or {}).get("f_min_hz")),
+    "angle_max": ("Largest rotor angle (degrees)", lambda s: _response(s).get("angle_max")),
+    "in_step": ("Runs with all generators in step (%)", lambda s: None if _response(s).get("in_step") is None else 100.0 * _response(s)["in_step"]),
+    "rocof": ("Fastest change of frequency (Hz/s)", lambda s: None if _response(s).get("rocof") is None else abs(_response(s)["rocof"])),
 }
-SETTING = re.compile(r"^(network|attack|event|pmu|control)\.[a-z_]+$|^(duration|grid_step)$")
+SETTING = re.compile(r"^(network|attack|event|pmu|control|dynamics)\.[a-z_]+$|^(duration|grid_step)$")
 
 
 def with_value(scenario, setting, value):
