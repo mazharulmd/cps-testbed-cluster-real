@@ -81,6 +81,9 @@ class RunRequest(BaseModel):
     record_s: Optional[float] = Field(None, gt=0)
     ramp_s: float = Field(0, ge=0)
     attack_vset: float = Field(1.12, ge=0.8, le=1.2)
+    drop_burst: float = Field(0.5, gt=0, le=60)               # drop: bursts
+    drop_period: float = Field(0, ge=0, le=60)                # drop: bursts
+    drop_rate: float = Field(1, gt=0, le=1)                # drop
     attack_pmus: Optional[List[int]] = Field(None, min_length=1, max_length=1000)     # PMU attacks: these PMUs, not the target's
     attack_drift: float = Field(0, ge=-360, le=360)           # gps-spoof
     attack_angle: float = Field(5, ge=-180, le=180)             # gps-spoof
@@ -106,6 +109,9 @@ class RunRequest(BaseModel):
         attack = scen.Attack(type=self.attack, target=self.target, fake=self.fake,
                             start=self.attack_start, end=self.attack_end, delay_ms=self.attack_delay,
                             record_s=self.record_s, ramp_s=self.ramp_s, vset=self.attack_vset,
+                            burst_s=self.drop_burst,
+                            period_s=self.drop_period,
+                            drop_rate=self.drop_rate,
                             pmus=self.attack_pmus,
                             drift_deg_s=self.attack_drift,
                             angle_deg=self.attack_angle)

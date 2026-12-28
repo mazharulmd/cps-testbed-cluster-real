@@ -267,6 +267,8 @@ static double telemetryS = 2.0;
 static uint64_t telemetrySent = 0, telemetryDelivered = 0, acksSent = 0, acksDelivered = 0;
 static Ptr<NormalRandomVariable> noise;
 static Ptr<UniformRandomVariable> uni;
+static Ptr<UniformRandomVariable> attackUni;          // own stream, so attacks do not change the noise
+static Ptr<NormalRandomVariable> attackNoise;
 static Ptr<Socket> ccCmdSock;
 static std::map<uint32_t, Ipv4Address> genAddr;
 static uint64_t cmdSent = 0, cmdDelivered = 0;
@@ -288,6 +290,7 @@ struct Attack
   std::string type = "none";
   double start = 0, end = 0, delayMs = 0, recordS = 0, rampS = 0, vset = 1.12;
   double angle = 0, drift = 0;                       // GPS spoofing: rad, rad/s
+  double dropRate = 1, periodS = 0, burstS = 0;      // dropout: share of the frames, bursts
   std::set<uint32_t> buses, genBuses;                // target PMUs and generators
   std::map<uint32_t, std::vector<std::pair<uint32_t, cplx>>> deltas;
   // adaptive FDI: sensitivities h per channel; c is recomputed from the target's voltage
@@ -415,6 +418,10 @@ Sample (uint64_t k)
             continue;
           if (a.type == "replay" && a.recording[p.bus].empty ())
             continue; // a sub-frame recording window may contain no samples
+          if (a.type == "drop" && a.periodS > 0 && std::fmod (t - a.start + 1e-9, a.periodS) >= a.burstS)
+            continue; // between two bursts
+          if (a.type == "drop" && a.dropRate < 1 && attackUni->GetValue () >= a.dropRate)
+            continue;
           touched = true;
           double scale = a.rampS > 0 ? std::min (1.0, std::max (0.0, (t - a.start) / a.rampS)) : 1.0;
           if (a.type == "drop")
@@ -614,6 +621,9 @@ ParseAttack (const json &atk)
   a.recordS = atk.value ("record_s", std::min (a.start, a.end - a.start));
   a.rampS = atk.value ("ramp_s", 0.0);
   a.vset = atk.value ("vset", 1.12);
+  a.dropRate = atk.value ("drop_rate", 1.0);
+  a.periodS = atk.value ("period_s", 0.0);
+  a.burstS = atk.value ("burst_s", 0.5);
   a.angle = atk.value ("angle_deg", 0.0) * M_PI / 180;
   a.drift = atk.value ("drift_deg_s", 0.0) * M_PI / 180;
   for (auto &b : atk.value ("gen_targets", json::array ()))
@@ -681,6 +691,10 @@ Run (const std::string &cfgPath)
   uni = CreateObject<UniformRandomVariable> ();
   noise->SetStream (1);
   uni->SetStream (2);
+  attackUni = CreateObject<UniformRandomVariable> ();
+  attackNoise = CreateObject<NormalRandomVariable> ();
+  attackUni->SetStream (3);
+  attackNoise->SetStream (4);
 
   Ptr<Socket> pdcSock = Socket::CreateSocket (cc.Get (0), UdpSocketFactory::GetTypeId ());
   pdcSock->Bind (InetSocketAddress (Ipv4Address::GetAny (), 4713));

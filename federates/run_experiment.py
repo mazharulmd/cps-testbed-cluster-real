@@ -32,12 +32,18 @@ ATTACK_FIELDS = {"type": "attack", "target": "target", "fake": "fake", "start": 
                  "delay_ms": "attack_delay", "record_s": "record_s", "ramp_s": "ramp_s", "vset": "attack_vset",
                  "angle_deg": "attack_angle",
                  "drift_deg_s": "attack_drift",
-                 "pmus": "attack_pmus"}
+                 "pmus": "attack_pmus",
+                 "drop_rate": "drop_rate",
+                 "period_s": "drop_period",
+                 "burst_s": "drop_burst"}
 ATTACK_DEFAULTS = {"attack": "none", "target": None, "fake": None, "attack_start": 3.0, "attack_end": 8.0,
                    "attack_delay": 100.0, "record_s": None, "ramp_s": 0.0, "attack_vset": 1.12,
                    "attack_angle": 5.0,
                    "attack_drift": 0.0,
-                   "attack_pmus": None}
+                   "attack_pmus": None,
+                   "drop_rate": 1.0,
+                   "drop_period": 0.0,
+                   "drop_burst": 0.5}
 ATTACKS = ["none", "fdi-simple", "fdi-stealthy", "drop", "delay", "replay", "cmd-drop", "cmd-delay", "cmd-inject",
            "coordinated",
            "gps-spoof"]
@@ -109,6 +115,9 @@ def parse_args(argv=None):
     a.add_argument("--attack-angle", type=float, default=5.0, help="gps-spoof: phase angle error at the start (degrees)")
     a.add_argument("--attack-drift", type=float, default=0.0, help="gps-spoof: growth of the angle error (degrees/s)")
     a.add_argument("--attack-pmus", type=pmu_list, default=None, metavar="BUS,BUS", help="PMU buses to attack instead of those that see --target")
+    a.add_argument("--drop-rate", type=float, default=1.0, help="drop: share of the frames lost, 0-1 (random)")
+    a.add_argument("--drop-period", type=float, default=0.0, help="drop: repeat in bursts with this period (s; 0 = continuous)")
+    a.add_argument("--drop-burst", type=float, default=0.5, help="drop: length of each burst (s)")
     a.add_argument("--bdd", default="on", choices=["on", "off"], help="chi-square bad data detection")
     a.add_argument("--control", default="on", choices=["on", "off"])
     a.add_argument("--telemetry-s", type=float, default=2.0, help="generator setpoint telemetry interval (s; default 2)")
@@ -252,6 +261,13 @@ def build_attack(args, layout, V0, event):
                                  f"{', '.join(str(pm['bus']) for pm in layout.pmus)}")
             obs = sorted(set(chosen))
         attack = {"type": args.attack, "targets": obs, "delay_ms": args.attack_delay}
+        if args.attack == "drop":
+            if not 0 < args.drop_rate <= 1 or args.drop_period < 0 or args.drop_burst <= 0:
+                raise ValueError("drop rate must be in (0, 1], the period >= 0 and the burst > 0")
+            if args.drop_rate < 1:
+                attack["drop_rate"] = args.drop_rate
+            if args.drop_period:
+                attack.update(period_s=args.drop_period, burst_s=args.drop_burst)
         if args.attack == "replay":
             attack = {"type": "replay", "targets": obs if args.target is not None or chosen else
                       sorted(pm["bus"] for pm in layout.pmus),

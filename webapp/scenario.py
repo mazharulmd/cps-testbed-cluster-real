@@ -79,6 +79,9 @@ class Attack(Strict):
     record_s: Optional[float] = Field(None, gt=0)
     ramp_s: float = Field(0, ge=0)
     vset: float = Field(1.12, ge=0.8, le=1.2)
+    burst_s: float = Field(0.5, gt=0, le=60)               # drop: bursts
+    period_s: float = Field(0, ge=0, le=60)                # drop: bursts
+    drop_rate: float = Field(1, gt=0, le=1)                # drop
     pmus: Optional[List[int]] = Field(None, min_length=1, max_length=1000)     # PMU attacks: these PMUs, not the target's
     drift_deg_s: float = Field(0, ge=-360, le=360)           # gps-spoof
     angle_deg: float = Field(5, ge=-180, le=180)             # gps-spoof
@@ -147,6 +150,9 @@ class Scenario(Strict):
             "attack": self.attack.type, "target": self.attack.target, "fake": self.attack.fake,
             "attack_start": self.attack.start, "attack_end": self.attack.end, "attack_delay": self.attack.delay_ms,
             "record_s": self.attack.record_s, "ramp_s": self.attack.ramp_s, "attack_vset": self.attack.vset,
+            "drop_burst": self.attack.burst_s,
+            "drop_period": self.attack.period_s,
+            "drop_rate": self.attack.drop_rate,
             "attack_pmus": self.attack.pmus,
             "attack_drift": self.attack.drift_deg_s,
             "attack_angle": self.attack.angle_deg,
