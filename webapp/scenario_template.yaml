@@ -12,6 +12,7 @@ grid_step: 0.5               # qss: power flow interval (s); dynamic: default on
 qlim: true                   # enforce reactive limits in QSS / initial dynamic power flow
 solver: gridpack             # gridpack (MPI on the cluster) or builtin (Python Newton-Raphson, qss only)
 mpi_np: 4                    # example; number of MPI ranks GridPACK runs on (default: the cluster setting)
+realtime: false              # true = run at the speed of the clock instead of as fast as possible
 seed: 1                      # random seed for link delays, noise and losses
 
 pmu:
@@ -20,7 +21,11 @@ pmu:
   noise_mag: 0.001           # relative magnitude noise std-dev (0..0.05)
   noise_ang: 0.001           # angle noise std-dev in radians (0..0.05)
 
-network:                     # every PMU has its own link to the PDC
+network:
+  topology: private          # private = every PMU has its own link to the PDC; shared = regional routers and
+                             # one backbone, needed by dos-flood and mitm
+  regions: 4                 # shared: number of regions (1-50)
+  backbone_mbps: 20          # shared: capacity of the backbone (Mbit/s)
   latency_ms: 10             # mean one-way delay
   latency_spread: 0.5        # each link's delay is drawn within +/- this fraction of the mean
   jitter_ms: 2               # extra random delay per frame, 0..jitter_ms
@@ -40,7 +45,12 @@ event:                       # a disturbance in the grid
 
 attack:
   type: fdi-simple           # example; none | fdi-simple | fdi-stealthy | delay | drop | replay
-                            #   | cmd-drop | cmd-delay | cmd-inject | coordinated
+                            #   | cmd-drop | cmd-delay | cmd-inject | coordinated | gps-spoof
+                            #   | fb-fake | fb-drop (generator telemetry and acknowledgements)
+                            #   | load-alter (compromised smart loads; qss only)
+                            #   | dos-flood | mitm (both need network topology: shared)
+                            #   | status-fake (false breaker status of a line)
+                            # sensor faults (no attacker): sensor-bias | sensor-stuck | sensor-noise
   target: 49                 # example; FDI/drop/delay: bus to hide (empty = highest voltage)
                             # replay: explicit bus = observing PMUs; null/omitted = ALL PMUs
                             # cmd-*/coordinated: in-service generator bus; empty = nearest_generators
@@ -52,13 +62,40 @@ attack:
   record_s: 2               # example; replay: record noisy phasors in [start-record_s, start)
                             # default min(start, end-start); > 0 and <= start; replay loops with
                             # CURRENT frame index/time. No samples in a sub-frame window = no replay.
+  pmus: null                # drop/delay/replay/gps-spoof: list of PMU buses to attack, instead of
+                            # the PMUs that see the target
+  drop_rate: 1              # drop: share of the frames lost; below 1 = random dropout
+  period_s: 0               # drop: > 0 = intermittent, a burst of burst_s seconds every period_s
+  burst_s: 0.5
+  bias: 0.02                # sensor-bias: relative magnitude error of one PMU (as gps-spoof)
+  noise: 0.01               # sensor-noise: extra relative noise; sensor-stuck repeats its first frame
+  load_pct: 30              # load-alter: change of the attacked loads in percent
+  load_buses: null          # load-alter: list of load buses; null = every load
+  switch_s: 0               # load-alter: > 0 = on for so many seconds, then off for as many, and so on
+  flood_mbps: 50            # dos-flood: attack traffic into the backbone (Mbit/s)
+  line: null                # status-fake: [from, to] of the line; null = the most loaded line that a PMU measures
+  status: open              # status-fake: what is reported, open or closed
+  angle_deg: 5              # gps-spoof: phase angle error of the PMU at the start (one PMU: the one at
+  drift_deg_s: 0            # the target, or the first that sees it), and its growth per second;
+                            # 1 degree = 46 microseconds at 60 Hz. Magnitudes stay correct.
   ramp_s: 0                 # fdi-simple/fdi-stealthy: seconds to full injection; 0 = original step
-  vset: 1.12                # cmd-inject/coordinated: forged setpoint, 0.8-1.2 pu
+  vset: 1.12                # fb-fake: setpoint reported to the control center instead of the real one
+                            # cmd-inject/coordinated: forged setpoint, 0.8-1.2 pu
                             # One UDP command at start, impersonating the CC via its source socket.
                             # Normal generator link/delivery/logging; reason: attack: forged command.
                             # CC keeps its own setpoint guess (known issue S2; WP4).
                             # coordinated: stealthy FDI planned AFTER forged-setpoint power flow,
                             # showing the pre-attack target voltage; adaptive ref when PMU is owned.
+
+# Multi-stage scenarios: any number of further events and attacks, with the fields above.
+# They may overlap; attacks are applied to a frame in the order given here.
+more_events: []
+# more_events:
+#   - {type: load_step, bus: 59, pct: 30, t: 6}
+more_attacks: []
+# more_attacks:
+#   - {type: delay, target: 25, delay_ms: 100, start: 6, end: 8}
+#   - {type: cmd-drop, target: 49, start: 8, end: 9}
 
 control:
   bdd: true                  # chi-square bad data detection with removal of suspicious PMUs

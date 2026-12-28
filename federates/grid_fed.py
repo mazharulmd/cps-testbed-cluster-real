@@ -26,6 +26,7 @@ import helics as h
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cpslib.network import Network
 from cpslib.pmu import PmuLayout
+from cpslib.attack import loads_altered
 from cpslib.control import AppliedCommands
 from cpslib.gridpack import (GridPackMPISolver, GridPackDynamicSolver, server_available,
                              DSF_SERVER)
@@ -43,12 +44,12 @@ def main(cfg_path):
     qlim = cfg.get("qlim", True)
     solver, dynamic = None, cfg.get("mode") == "dynamic"
     mpi = cfg.get("mpi") or {}
-    ev = cfg.get("event") or {}
+    events = [e for e in [cfg.get("event") or {}] + cfg.get("more_events", []) if e]
     if dynamic:
         if not server_available(DSF_SERVER):
             sys.exit("[GRID] dynamic mode needs GridPACK's dsf_server (CPS_DSF_SERVER)")
         solver = GridPackDynamicSolver(net, topo, os.path.join(out, "gridpack"), cfg.get("grid_dir"),
-                                       T, dt, ev, mpi.get("np", 1), mpi.get("hostfile"),
+                                       T, dt, events, mpi.get("np", 1), mpi.get("hostfile"),
                                        cfg.get("dyn_step", 0.005), qlim=qlim)
         print(f"[GRID] GridPACK dsf_server: {solver.ready.get('nranks')} MPI ranks, {solver.ready.get('ngen')} "
               f"machines ({solver.machine_info['source']}), integration step {1000 * solver.dt:.3f} ms, "
@@ -83,6 +84,7 @@ def main(cfg_path):
     pub_gen = h.helicsFederateRegisterGlobalPublication(fed, "grid/generators", h.HELICS_DATA_TYPE_STRING, "")
     sub = h.helicsFederateRegisterSubscription(fed, "ns3/cmd_delivered", "")
     h.helicsFederateEnterExecutingMode(fed)
+    clock0 = None
     print(f"[GRID] {len(topo['buses'])}-bus system, {len(cfg['pmu_buses'])} PMUs, solver={cfg['solver']}", flush=True)
 
     truth = open(os.path.join(out, "grid_truth.csv"), "w", newline="")
@@ -107,12 +109,18 @@ def main(cfg_path):
         f_nom = float(cfg.get("f_nominal", 60.0))
 
     applied_commands = AppliedCommands()
+    open_branches = set()       # branches out of service since the start
+    load_attacks = cfg.get("load_attacks", [])
+    altered = [False] * len(load_attacks)
     k = 0
     last_commands = None
     while True:
         t = round(k * dt, 9)
         if t > T + 1e-9:
             break
+        if cfg.get("realtime"):         # the other federates wait for this one
+            clock0 = clock0 or time.monotonic()
+            time.sleep(max(0.0, clock0 + t - time.monotonic()))
         h.helicsFederateRequestTime(fed, t)
         applied_now, acks = [], []
         commands = []
@@ -138,21 +146,36 @@ def main(cfg_path):
         walk = walk + lp["walk"] * np.sqrt(dt) * rng.standard_normal(net.n)
         scale = 1 + lp["amplitude"] * np.sin(2 * np.pi * t / lp["period"]) + walk
         pd, qd = (pd0.copy(), qd0.copy()) if dynamic else (pd0 * scale, qd0 * scale)   # dynamic: constant-impedance loads
-        if ev.get("type") == "load_step" and t >= ev["t"]:
-            i = net.idx[ev["bus"]]
-            pd[i] *= 1 + ev["pct"] / 100; qd[i] *= 1 + ev["pct"] / 100
-        if ev.get("type") == "avr_fault" and ev.get("t") <= t and not ev.get("_done"):
-            vset[ev["bus"]] = ev["vset"]; ev["_done"] = True
-            if dynamic:
-                solver.set_vset(ev["bus"], ev["vset"])
-            aw.writerow([t, ev["bus"], ev["vset"], "", "", "event: AVR setpoint fault", ""])
-            applied_now.append({"gen_bus": ev["bus"], "vset": ev["vset"], "reason": "event: AVR setpoint fault"})
-            print(f"[GRID] t={t:.2f}s EVENT: AVR fault at gen {ev['bus']}, vset -> {ev['vset']}", flush=True)
-        if dynamic and ev.get("type") in ("bus_fault", "line_trip", "gen_trip") and ev["t"] <= t and not ev.get("_done"):
-            ev["_done"] = True     # applied inside GridPACK at its scheduled time; logged here
-            aw.writerow([ev["t"], ev.get("bus", ev.get("from", "")), "", "", "", f"event: {ev['type'].replace('_', ' ')}", ""])
-            applied_now.append({"gen_bus": ev.get("bus", ev.get("from")), "reason": f"event: {ev['type'].replace('_', ' ')}"})
-            print(f"[GRID] t={t:.2f}s EVENT: {ev['type']} {ev}", flush=True)
+        for n, attack in enumerate(load_attacks):
+            on = loads_altered(attack, t)
+            if on:
+                i = [net.idx[b] for b in attack["loads"]]
+                pd[i] *= 1 + attack["pct"] / 100; qd[i] *= 1 + attack["pct"] / 100
+            if on != altered[n]:
+                altered[n] = on
+                what = (f"event: attack changes {len(attack['loads'])} loads by {attack['pct']:+g}%" if on
+                        else f"event: attack returns {len(attack['loads'])} loads to normal")
+                aw.writerow([t, "", "", "", "", what, ""])
+                applied_now.append({"gen_bus": None, "vset": None, "reason": what})
+                print(f"[GRID] t={t:.2f}s {what}", flush=True)
+        for ev in events:
+            if ev.get("type") == "load_step" and t >= ev["t"]:
+                i = net.idx[ev["bus"]]
+                pd[i] *= 1 + ev["pct"] / 100; qd[i] *= 1 + ev["pct"] / 100
+            if ev.get("type") == "avr_fault" and ev.get("t") <= t and not ev.get("_done"):
+                vset[ev["bus"]] = ev["vset"]; ev["_done"] = True
+                if dynamic:
+                    solver.set_vset(ev["bus"], ev["vset"])
+                aw.writerow([t, ev["bus"], ev["vset"], "", "", "event: AVR setpoint fault", ""])
+                applied_now.append({"gen_bus": ev["bus"], "vset": ev["vset"], "reason": "event: AVR setpoint fault"})
+                print(f"[GRID] t={t:.2f}s EVENT: AVR fault at gen {ev['bus']}, vset -> {ev['vset']}", flush=True)
+            if dynamic and ev.get("type") in ("bus_fault", "line_trip", "gen_trip") and ev["t"] <= t and not ev.get("_done"):
+                ev["_done"] = True     # applied inside GridPACK at its scheduled time; logged here
+                if ev["type"] == "line_trip":       # GridPACK opens every parallel circuit, as dsf_events
+                    open_branches |= layout.branches_between(ev["from"], ev["to"])
+                aw.writerow([ev["t"], ev.get("bus", ev.get("from", "")), "", "", "", f"event: {ev['type'].replace('_', ' ')}", ""])
+                applied_now.append({"gen_bus": ev.get("bus", ev.get("from")), "reason": f"event: {ev['type'].replace('_', ' ')}"})
+                print(f"[GRID] t={t:.2f}s EVENT: {ev['type']} {ev}", flush=True)
         # solve
         V, it, ok, used = None, 0, False, cfg["solver"]
         t_solve = time.time()
@@ -227,8 +250,11 @@ def main(cfg_path):
                      getattr(solver, "np", 1) if used.startswith("gridpack") else "",
                      f"{1000 * float(srv['t_solve']):.2f}" if used.startswith("gridpack") and "t_solve" in srv else "",
                      " ".join(f"{bus}:{side}" for bus, side in sorted(limited.items()))])
-        meas = {str(pm["bus"]): ph for pm, ph in zip(layout.pmus, layout.measure(V))}
-        h.helicsPublicationPublishString(pub, json.dumps({"t": t, "pmus": meas}))
+        meas = {str(pm["bus"]): ph for pm, ph in zip(layout.pmus, layout.measure(V, open_branches))}
+        frame = {"t": t, "pmus": meas}
+        if open_branches:       # breaker status bits, sent by the PMUs with their phasors
+            frame["breakers"] = {str(b): st for b, st in layout.breaker_status(open_branches).items()}
+        h.helicsPublicationPublishString(pub, json.dumps(frame))
         h.helicsPublicationPublishString(pub_status, json.dumps(status))
         # This is grid -> NS-3 input only. CC receives UDP-delivered packets,
         # never a direct subscription to the true state publication.

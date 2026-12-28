@@ -17,8 +17,9 @@ import helics as h
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cpslib.network import Network
 from cpslib.pmu import PmuLayout
+from cpslib.detectors import NAMES, TimeChecks
 from cpslib.estimation import StateEstimator
-from cpslib.control import nearest_generators, control_decision, CommandTracker, SetpointTelemetry
+from cpslib.control import nearest_generators, control_decision, corrected_setpoint, CommandTracker, SetpointTelemetry
 
 
 def main(cfg_path):
@@ -39,6 +40,7 @@ def main(cfg_path):
     pending = CommandTracker(ctl.get("ack_timeout_s", 2.0))
     nearest = nearest_generators(net, set(vset))
     last_cmd = {}
+    checks = TimeChecks(layout, set(vset), cfg.get("rate", 30.0))
     cmd_id = 0
 
     fi = h.helicsCreateFederateInfo()
@@ -67,6 +69,10 @@ def main(cfg_path):
     rcv = open(os.path.join(out, "cc_received.csv"), "w", newline="")
     rw = csv.writer(rcv)
     rw.writerow(["t"] + [f"v{pm['bus']}" for pm in layout.pmus])
+
+    chk = open(os.path.join(out, "cc_checks.csv"), "w", newline="")
+    kw = csv.writer(chk)
+    kw.writerow(["t"] + [x for n in NAMES for x in (n, n + "_bus")])
 
     command_log = open(os.path.join(out, "cc_commands.csv"), "w", newline="")
     cw = csv.DictWriter(command_log, fieldnames=["t", "event", "id", "gen_bus", "attempt", "reason"])
@@ -111,8 +117,10 @@ def main(cfg_path):
             meas = {}
             for bus, d in s["pmus"].items():
                 p = col[int(bus)]
+                closed = d.get("st")        # breaker status bits; absent while every breaker is closed
                 for c, (re, im) in enumerate(d["ph"]):
-                    meas[(p, c)] = complex(re, im)
+                    if closed is None or closed[c]:
+                        meas[(p, c)] = complex(re, im)
             t_est0, n_cmds0 = time.perf_counter(), len(cmds)
             if cfg["bdd"]:
                 r = se.estimate_with_bdd(meas)
@@ -120,6 +128,10 @@ def main(cfg_path):
                 r = se.estimate(meas)
                 r.update(removed_pmus=[], first_J=r["J"], first_alarm=r["alarm"],
                          first_threshold=r["threshold"], first_observable=r["observable"])
+            found = checks.update({col[int(b)]: d["ph"] for b, d in s["pmus"].items()},
+                                  {col[int(b)]: d["st"] for b, d in s["pmus"].items() if d.get("st")},
+                                  r["V"], r["observable"])
+            kw.writerow([f"{s['t']:.6f}"] + [x for n in NAMES for x in (f"{found[n][0]:.3f}", found[n][1] or "")])
             est_ms = 1000 * (time.perf_counter() - t_est0)
             vm = np.abs(r["V"])
             viol = [(net.bus_ids[i], float(vm[i])) for i in range(net.n)
@@ -139,8 +151,7 @@ def main(cfg_path):
                     if reason or pending.pending_for(g):
                         hold_reason = reason or "pending_ack"
                         continue
-                    step = -ctl["step"] if v > ctl["vmax"] else ctl["step"]
-                    new = float(np.clip(vset[g] + step, ctl["vset_min"], ctl["vset_max"]))
+                    new = corrected_setpoint(v, float(vm[net.idx[g]]), vset[g], ctl)
                     if abs(new - vset[g]) < 1e-9:
                         hold_reason = "setpoint_limit"
                         continue
@@ -165,9 +176,11 @@ def main(cfg_path):
                          "alarm": int(r["first_alarm"]), "complete": round(len(s["pmus"]) / max(s["expected"], 1), 4),
                          "removed": [layout.pmus[p]["bus"] for p in r["removed_pmus"]], "viol": len(viol),
                          "max_v": round(float(vm.max()), 5), "max_bus": net.bus_ids[int(vm.argmax())],
+                         "min_v": round(float(vm.min()), 5), "min_bus": net.bus_ids[int(vm.argmin())],
                          # for the Inside page: the size of the estimation and what it took
-                         "m": int(r["m"]), "pmus": len(s["pmus"]), "expected": s["expected"], "obs": int(r["first_observable"]), "J_final": round(float(r["J"]), 3),
+                         "m": int(r["m"]), "pmus": len(s["pmus"]), "expected": s["expected"], "obs": int(r["first_observable"]), "obs_final": int(r["observable"]), "J_final": round(float(r["J"]), 3),
                          "est_ms": round(est_ms, 2), "lag_ms": round(1000 * (t - s["t"]), 1), "cmds": len(cmds) - n_cmds0,
+                         "checks": {n: [round(v, 2), b] for n, (v, b) in found.items()},
                          "hold_reason": hold_reason, "pseudo_measurements": r["pseudo_measurements"]})
             if s["t"] - last_est_t >= est_every - 1e-9:
                 vm_send, last_est_t = (round(s["t"], 6), [round(float(x), 5) for x in vm],
@@ -185,7 +198,7 @@ def main(cfg_path):
         flush_command_events()
     pending.finish(t)
     flush_command_events()
-    log.close(); est.close(); rcv.close(); command_log.close(); telemetry_log.close()
+    log.close(); est.close(); rcv.close(); chk.close(); command_log.close(); telemetry_log.close()
     h.helicsFederateDisconnect(fed)
     h.helicsFederateFree(fed)
     print("[CC] finished", flush=True)

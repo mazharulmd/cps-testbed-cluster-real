@@ -22,10 +22,11 @@ models and scenario files, follow running experiments live and study the results
 |---|---|---|
 | **Grid** | GridPACK as a persistent MPI job partitioned over N ranks: a power flow every grid step (`pf_server`, quasi-steady state) or a dynamic simulation of generators, exciters and governors advanced every PMU frame (`dsf_server`); events, control commands; publishes the true phasors each PMU measures | `gridpack/`, `federates/grid_fed.py` |
 | **Network** | NS-3: PMUs at the optimal buses send 30–60 frames/s over their own links (latency, jitter, loss) to a PDC with a wait window; attacks; commands travel back to the generators | `ns3-scratch/helicstest/` |
-| **Control center** | PMU state estimation, chi-square bad data detection with removal of suspicious PMUs, voltage limit checks, generator setpoint control | `federates/cc_fed.py` |
+| **Control center** | PMU state estimation, chi-square bad data detection with removal of suspicious PMUs, checks over time, voltage limit checks, generator setpoint control | `federates/cc_fed.py` |
 | **Observer** | Listens to the federation without slowing it and feeds the live view | `federates/observer_fed.py` |
 | **Orchestration** | Places the HELICS broker and federates on nodes, one port per experiment, MPI slot-aware queue | `federates/run_experiment.py`, `federates/cpslib/cluster.py`, `webapp/app.py` |
-| **Dashboard** | Node-RED pages *Experiments*, *Live*, *Results*, and the original IEEE 14 console | `node-red/flows.json` |
+| **PMU monitor** | Real-time view of simulated, software (IEEE C37.118) or recorded PMUs; monitoring only | `federates/pmu/` |
+| **Dashboard** | Node-RED pages *Experiments*, *Live*, *Inside*, *Results*, *PMU Monitor*, *Cluster*, and the original IEEE 14 console | `node-red/flows.json`, `node-red/public/ui/` |
 
 ## Install
 
@@ -44,7 +45,9 @@ sudo ./install/install.sh
 This installs the software, creates the service user `cps`, writes the settings to
 `/etc/cps/cps.env` and starts two systemd services, `cps-api` (port 8080) and `cps-nodered`
 (port 1880). Set a login with `sudo cps-passwd` (user `admin`) and open
-`http://<server>:1880/dashboard/experiments`.
+`http://localhost:1880/dashboard/experiments`. By default the testbed answers on the server itself only;
+from another computer use an SSH tunnel (`ssh -L 1880:localhost:1880 user@server`) or HTTPS
+([documentation/install.md](documentation/install.md)).
 
 For a cluster, run `sudo ./install/install.sh --role node` on each compute node, share
 `/srv/cps` over NFS and list the nodes in `/etc/cps/cps.env` on the head. Details, logins and
@@ -72,13 +75,14 @@ Requirements: x86-64 machine, 4+ cores, 8 GB RAM, 15 GB disk, internet access du
 
 ## Use
 
-1. **Experiments page.** In *New experiment*, pick a ready-made scenario (attack detected,
-   stealthy attack, delay attack, packet loss, fault, generator trip, AVR fault with control)
-   or set the grid, simulation mode, event, attack, network, duration and MPI ranks in the
+1. **Experiments page.** In *New experiment*, pick one of the ready-made scenarios, each with what
+   to look for, or set the grid, simulation mode, event, attack, network, duration and MPI ranks in the
    form, and press *Run experiment*. The form offers only the buses, generators and lines of
    the chosen grid, and can save the experiment as a scenario file. For many experiments at
-   once, upload scenario files instead; grid models (MATPOWER `.m`) are uploaded here too.
-2. **Live page.** Follow the running experiment second by second: the voltage of every bus as
+   once, make a *study* (several attacks, settings and seeds, compared in one table) or upload
+   scenario files; waiting experiments survive a restart and can be cancelled; grid models (MATPOWER `.m`) are uploaded here too.
+2. **Live page.** Follow the running experiment second by second, with an alarm list and the grid as a
+   drawing: the voltage of every bus as
    GridPACK computed it, as the PMUs delivered it and as the control center estimated it; true and
    estimated voltage over time at any bus; bad data alarms, PDC completeness, and every command
    from issue to delivery to application.
@@ -90,13 +94,16 @@ Requirements: x86-64 machine, 4+ cores, 8 GB RAM, 15 GB disk, internet access du
    PMU, latency, PDC sets, commands, simulator events); the control center (measurements,
    observability, chi-square test, removed PMUs, estimation time); and a log in plain words of
    every event, alarm and command.
-4. **Results page.** Summary figures; the voltage of every bus at any moment of the run (true,
+4. **Results page.** Search, tags and notes; a time line of events, attacks, alarms and commands;
+   comparison of runs; export as ZIP, CSV and printable report. Summary figures; the voltage of every bus at any moment of the run (true,
    received from the PMUs, estimated; step through the run with a slider); charts (voltages,
    chi-square test, GridPACK solve time per step, latency, PDC completeness, per-PMU delivery) and
    the command log of each run. Raw files are in `/srv/cps/runs/<run id>/`; the same voltage chart
    as a PNG for reports: `sudo -u cps /opt/cps/venv/bin/python /opt/cps/testbed/tools/plot_profile.py
    /srv/cps/runs/<run id> --t 9`.
-5. **Cluster page.** The nodes and their state, and the cluster settings: default MPI ranks,
+5. **PMU Monitor page.** Simulated, software or recorded PMUs in real time: quality, frequency,
+   state estimation, alarms, recording ([documentation/pmu.md](documentation/pmu.md)).
+6. **Cluster page.** Health of the server, storage. The nodes and their state, and the cluster settings: default MPI ranks,
    experiments at the same time, compute nodes with their MPI slots, and the node of each
    federate. Saved settings apply to the next experiments, without a restart.
 
@@ -124,7 +131,7 @@ event: {type: bus_fault, bus: 16, duration: 0.1, t: 3}     # or line_trip, gen_t
 ```
 
 All fields: [`webapp/scenario_template.yaml`](webapp/scenario_template.yaml). The same is
-possible from scripts (`curl -F file=@scenario.yaml http://<server>:8080/api/scenarios/file`,
+possible from scripts (`curl -F file=@scenario.yaml http://localhost:8080/api/scenarios/file`,
 API documentation at `/docs`) and from the command line (`sudo -u cps cps-run --case 118
 --duration 10 --mpi-np 4 ...`, `--help` lists all options).
 
@@ -142,13 +149,20 @@ API documentation at `/docs`) and from the command line (`sudo -u cps cps-run --
   (`dynamics.dyr` in the grid directory).
 - **Optimal PMU placement** (integer linear program): minimum for full observability, or
   redundant (every bus seen by two PMUs).
-- **Network:** per-link latency with spread, jitter, packet loss, PDC wait window, reporting rate.
-- **Attacks:** false data injection (simple, or stealthy across all channels of the target
-  bus), packet delay and drop.
+- **Network:** per-link latency with spread, jitter, packet loss, PDC wait window, reporting rate;
+  private links, or regional routers that share a backbone.
+- **Attacks:** false data injection (simple, or stealthy across all channels of the target bus),
+  replay, delay, dropout, GPS time spoofing, man in the middle, flooding, false breaker status,
+  commands dropped, delayed or forged, falsified generator feedback, load altering, coordinated and
+  multi-stage attacks; sensor faults for comparison. Each with purpose, settings and expected
+  result: [documentation/attacks.md](documentation/attacks.md).
 - **Defenses:** chi-square bad data detection with largest-normalized-residual PMU removal;
+  checks over time that find stealthy attacks, replays and false breaker status;
   control held while bad data cannot be cleaned; redundant placement.
 - **Grid events:** generator AVR setpoint fault, load step (quasi-steady state); three-phase
   bus fault, line trip, generator trip, AVR setpoint fault (dynamic).
+- **Reproducible:** every run records the version, settings and seeds that produced it, and can be
+  repeated from the dashboard; `--realtime` runs at the speed of the clock.
 - **Cluster:** federates on any node, MPI ranks over a hostfile, parallel experiments on their
   own HELICS ports, queue that waits for free MPI slots.
 
@@ -164,14 +178,14 @@ any command. The table shows the fault with the limits switched off (`--no-qlim`
 | No control | 6.5 s | Violation persists to the end |
 | Control on | 0.5 s | Control center lowers generator 49 setpoint within one grid step |
 | 5% packet loss | 0.5–1.0 s | Only 18–23% of PDC sets complete (5 random seeds); the command waits for the first observable set, at most 0.73 s after the fault |
-| Simple FDI on bus 49 | 6.5 s | Detected in the first falsified frame and PMU 49 removed, but without it the grid is not fully observable, so control holds until the attack ends |
+| Simple FDI on bus 49 | 5.5 s | Detected in the first falsified frame and PMU 49 removed, but without it the grid is not fully observable, so control holds until the attack ends |
 | Same, redundant placement (`--placement 2`) | 0.5 s | Detected in 0.033 s; falsified PMU removed; the other PMUs still see bus 49 and control acts |
-| Stealthy FDI on bus 49 | 0.5 s | Not detected (2 PMUs compromised), but neighbour bus 48 still reveals the over-voltage |
-| Delay attack (100 ms) on PMUs 45, 49 | 6.5 s | Frames miss the PDC window; bus 49 unobserved; violation missed until the attack ends |
+| Stealthy FDI on bus 49 | 0.5 s | Not detected by the chi-square test (2 PMUs compromised), but by the check of load changes; neighbour bus 48 still reveals the over-voltage |
+| Delay attack (100 ms) on PMUs 45, 49 | 5.5 s | Frames miss the PDC window; bus 49 unobserved; violation missed until the attack ends |
 
-Attacks run from t = 4 to 9 s. In the two 6.5 s attack rows the first command, applied at 9.5 s,
-lowers the setpoint only to 1.10 pu, so the violation lasts to the end of the run. To reproduce
-a row:
+Attacks run from t = 4 to 9 s. In the two 5.5 s attack rows control is blind until the attack
+ends; the first command, applied at 9.5 s, then lowers the setpoint to 1.075 pu and removes the
+violation at once. To reproduce a row:
 
 ```bash
 sudo -u cps cps-run --case 118 --duration 10 --event avr:49:1.12:4 --no-qlim \
@@ -190,7 +204,7 @@ removes that blind spot. Measured cluster results and MPI timings: [documentatio
 | Generator 32 trip (650 MW) | 59.42 Hz at 9.4 s | 12 s | Governors arrest the decline; under-voltage near bus 32 remains |
 | Line 16–17 trip | 59.96 Hz | 0 s | Small swing, no violation |
 | AVR fault at generator 30 (setpoint 1.12), control off | 59.86 Hz | 11 s | Exciter raises the voltage over 2 s and it stays high |
-| Same, control on | 59.92 Hz | 2.0 s | The control center lowers the setpoint; the exciter brings the voltage back |
+| Same, control on | 59.91 Hz | 2.9 s | The control center lowers the setpoint; the exciter brings the voltage back |
 
 GridPACK needs 6.6 ms per PMU frame for IEEE 39 on one rank and 152 ms (one rank) or 118 ms
 (two ranks) for the 2000-bus ACTIVSg2000 grid; details in
@@ -203,6 +217,8 @@ cases/           IEEE 14–300 bus inputs, topology and reference solutions
 federates/       grid_fed.py, cc_fed.py, observer_fed.py, run_experiment.py
   cpslib/        network model, PMU placement, state estimation, attacks, GridPACK client,
                  uploaded grids, cluster placement
+  pmu/           PMU monitor: IEEE C37.118, software PMUs, registry, recordings
+config/          example of a PMU registry
 gridpack/        persistent MPI GridPACK servers: pf_server (power flow), dsf_server (dynamic
                  simulation); patches applied to GridPACK 3.5 when it is built
 ns3-scratch/     NS-3 network federate (multi-PMU mode and the legacy single-PMU mode)
@@ -212,7 +228,7 @@ legacy/          original single-PMU IEEE 14 demo used by the Node-RED console
 tools/           make_cases.py (MATPOWER → testbed cases)
 install/         native installer, build steps shared with Docker, systemd units, settings
 docker/          Dockerfile, entrypoint, compose files (single server, virtual cluster)
-documentation/   complete guide (PDF/DOCX), runbook, install and cluster guides
+documentation/   complete guide (PDF/DOCX), runbook, guides and references
 ```
 
 ## Documentation
@@ -224,6 +240,10 @@ documentation/   complete guide (PDF/DOCX), runbook, install and cluster guides
   - the dashboard page by page with screenshots: Experiments, Cluster, Live, Inside, Results, the IEEE 14 console, the Node-RED editor, the API and command line
   - output files, validation results (IEEE 118 on the cluster, 2000-bus Texas grid, GridPACK accuracy and MPI times, dynamic simulation), sizing, limitations and troubleshooting
 - [documentation/RUNBOOK.md](documentation/RUNBOOK.md): step by step: install, first run with the IEEE 14 demo ([scenarios/demo-ieee14.yaml](scenarios/demo-ieee14.yaml)), results, cluster nodes, troubleshooting
+- [documentation/architecture.md](documentation/architecture.md): the parts, how one step works, where the code is, how to add an attack
+- [documentation/attacks.md](documentation/attacks.md): catalogue of all attacks and sensor faults
+- [documentation/results.md](documentation/results.md): every result file, column and figure explained
+- [documentation/pmu.md](documentation/pmu.md): PMU monitor, C37.118, registry, recordings, what is needed for the lab PMUs
 - [documentation/install.md](documentation/install.md): installation on Ubuntu 24.04, settings, logins, services, cluster set-up
 - [documentation/cluster.md](documentation/cluster.md): architecture of the cluster, what runs where, tested results and MPI timings
 
@@ -232,7 +252,11 @@ documentation/   complete guide (PDF/DOCX), runbook, install and cluster guides
 - Dynamic mode: loads are constant impedances (no load steps or load variation); machines
   without their own data use typical parameters; bus faults are bolted three-phase faults.
   GridPACK's EMT simulation is not used.
-- PMU frames are JSON over the simulated network, not IEEE C37.118; no real PMU devices yet.
+- In experiments PMU frames are JSON over the simulated network, not IEEE C37.118. The PMU monitor
+  speaks C37.118, but only with software PMUs on the same computer: **no real PMU has been connected
+  or tested**, and the live source is switched off.
+- The check of load changes cannot tell a sudden real load change from falsified data.
+- After a generator trip the control center goes on sending commands to that generator.
 - PSS/E `.raw` files are not read directly; convert them with MATPOWER's `psse2mpc`.
 - Tested on a virtual cluster (containers on one machine); not yet on separate machines.
 

@@ -27,6 +27,9 @@ class NetworkCfg(Strict):
     jitter_ms: float = Field(2, ge=0, le=500)
     loss: float = Field(0, ge=0, le=0.9)
     pdc_wait_ms: float = Field(20, ge=1, le=2000)
+    topology: Literal["private", "shared"] = "private"      # private links, or regional routers and one backbone
+    regions: int = Field(4, ge=1, le=50)                    # shared
+    backbone_mbps: float = Field(20, gt=0, le=10000)        # shared
 
 
 DYNAMIC_EVENTS = ("bus_fault", "line_trip", "gen_trip")
@@ -49,10 +52,37 @@ class Event(Strict):
             raise ValueError("event 'line_trip' needs bus and to (the two ends of the line)")
         return self
 
+    def option(self):
+        """The runner's --event value."""
+        if self.type == "avr_fault":
+            return f"avr:{self.bus}:{self.vset}:{self.t}"
+        if self.type == "load_step":
+            return f"load:{self.bus}:{self.pct}:{self.t}"
+        if self.type == "bus_fault":
+            return f"fault:{self.bus}:{self.duration}:{self.t}"
+        if self.type == "line_trip":
+            return f"line:{self.bus}:{self.to}:{self.t}"
+        if self.type == "gen_trip":
+            return f"gen:{self.bus}:{self.t}"
+        return "none"
+
+
+AttackType = Literal["none", "fdi-simple", "fdi-stealthy", "delay", "drop", "replay",
+                     "cmd-drop", "cmd-delay", "cmd-inject", "coordinated",
+                     "gps-spoof",
+                     "sensor-bias",
+                     "sensor-stuck",
+                     "sensor-noise",
+                     "fb-fake",
+                     "fb-drop",
+                     "load-alter",
+                     "dos-flood",
+                     "mitm",
+                     "status-fake"]
+
 
 class Attack(Strict):
-    type: Literal["none", "fdi-simple", "fdi-stealthy", "delay", "drop", "replay",
-                  "cmd-drop", "cmd-delay", "cmd-inject", "coordinated"] = "none"
+    type: AttackType = "none"
     target: Optional[int] = None
     fake: Optional[float] = Field(None, ge=0.5, le=1.5)
     start: float = Field(4, ge=0)
@@ -61,6 +91,20 @@ class Attack(Strict):
     record_s: Optional[float] = Field(None, gt=0)
     ramp_s: float = Field(0, ge=0)
     vset: float = Field(1.12, ge=0.8, le=1.2)
+    flood_mbps: float = Field(50, gt=0, le=500)          # dos-flood
+    line: Optional[List[int]] = Field(None, min_length=2, max_length=2)      # status-fake
+    status: Literal["open", "closed"] = "open"                      # status-fake
+    switch_s: float = Field(0, ge=0, le=60)                # load-alter: on for this long, off for this long
+    load_buses: Optional[List[int]] = Field(None, min_length=1, max_length=5000)      # load-alter; null = every load
+    load_pct: float = Field(30, ge=-90, le=500)               # load-alter
+    noise: float = Field(0.01, gt=0, le=0.5)                # sensor-noise
+    bias: float = Field(0.02, ge=-0.5, le=0.5)              # sensor-bias
+    burst_s: float = Field(0.5, gt=0, le=60)               # drop: bursts
+    period_s: float = Field(0, ge=0, le=60)                # drop: bursts
+    drop_rate: float = Field(1, gt=0, le=1)                # drop
+    pmus: Optional[List[int]] = Field(None, min_length=1, max_length=1000)     # PMU attacks: these PMUs, not the target's
+    drift_deg_s: float = Field(0, ge=-360, le=360)           # gps-spoof
+    angle_deg: float = Field(5, ge=-180, le=180)             # gps-spoof
 
     @model_validator(mode="after")
     def _window(self):
@@ -98,32 +142,34 @@ class Scenario(Strict):
     network: NetworkCfg = NetworkCfg()
     event: Event = Event()
     attack: Attack = Attack()
+    more_events: List[Event] = Field([], max_length=20)      # multi-stage scenarios
+    more_attacks: List[Attack] = Field([], max_length=20)
     control: Control = Control()
     qlim: bool = True
+    realtime: bool = False                                   # run at the speed of the clock
+
+    @model_validator(mode="after")
+    def _shared(self):
+        for a in [self.attack] + self.more_attacks:
+            if a.type in ("dos-flood", "mitm") and self.network.topology != "shared":
+                raise ValueError(f"attack '{a.type}' needs network topology: shared (it attacks links that several PMUs share)")
+        return self
 
     @model_validator(mode="after")
     def _mode(self):
-        if self.mode == "qss" and self.event.type in DYNAMIC_EVENTS:
-            raise ValueError(f"event '{self.event.type}' needs mode: dynamic")
-        if self.mode == "dynamic" and self.event.type == "load_step":
-            raise ValueError("event 'load_step' is available with mode: qss only")
+        for event in [self.event] + self.more_events:
+            if self.mode == "qss" and event.type in DYNAMIC_EVENTS:
+                raise ValueError(f"event '{event.type}' needs mode: dynamic")
+            if self.mode == "dynamic" and event.type == "load_step":
+                raise ValueError("event 'load_step' is available with mode: qss only")
+        if self.mode == "dynamic" and any(a.type == "load-alter" for a in [self.attack] + self.more_attacks):
+            raise ValueError("attack 'load-alter' is available with mode: qss only")
         if self.mode == "dynamic" and self.solver != "gridpack":
             raise ValueError("mode: dynamic needs solver: gridpack")
         return self
 
     def run_args(self):
         """Fields of the experiment API's RunRequest."""
-        ev = "none"
-        if self.event.type == "avr_fault":
-            ev = f"avr:{self.event.bus}:{self.event.vset}:{self.event.t}"
-        elif self.event.type == "load_step":
-            ev = f"load:{self.event.bus}:{self.event.pct}:{self.event.t}"
-        elif self.event.type == "bus_fault":
-            ev = f"fault:{self.event.bus}:{self.event.duration}:{self.event.t}"
-        elif self.event.type == "line_trip":
-            ev = f"line:{self.event.bus}:{self.event.to}:{self.event.t}"
-        elif self.event.type == "gen_trip":
-            ev = f"gen:{self.event.bus}:{self.event.t}"
         return {
             "case": self.grid, "name": self.name, "duration": self.duration, "mode": self.mode,
             "grid_step": self.grid_step,
@@ -131,13 +177,30 @@ class Scenario(Strict):
             "placement": 1 if self.pmu.placement == "minimum" else 2,
             "latency": self.network.latency_ms, "latency_spread": self.network.latency_spread,
             "jitter": self.network.jitter_ms, "loss": self.network.loss, "pdc_wait": self.network.pdc_wait_ms,
+            "network": self.network.topology, "regions": self.network.regions, "backbone_mbps": self.network.backbone_mbps,
             "attack": self.attack.type, "target": self.attack.target, "fake": self.attack.fake,
             "attack_start": self.attack.start, "attack_end": self.attack.end, "attack_delay": self.attack.delay_ms,
             "record_s": self.attack.record_s, "ramp_s": self.attack.ramp_s, "attack_vset": self.attack.vset,
+            "flood_mbps": self.attack.flood_mbps,
+            "attack_line": self.attack.line,
+            "attack_status": self.attack.status,
+            "load_switch": self.attack.switch_s,
+            "load_buses": self.attack.load_buses,
+            "load_pct": self.attack.load_pct,
+            "sensor_noise": self.attack.noise,
+            "sensor_bias": self.attack.bias,
+            "drop_burst": self.attack.burst_s,
+            "drop_period": self.attack.period_s,
+            "drop_rate": self.attack.drop_rate,
+            "attack_pmus": self.attack.pmus,
+            "attack_drift": self.attack.drift_deg_s,
+            "attack_angle": self.attack.angle_deg,
             "bdd": "on" if self.control.bdd else "off", "control": "on" if self.control.voltage_control else "off",
-            "vmin": self.control.vmin, "vmax": self.control.vmax, "event": ev, "seed": self.seed,
+            "vmin": self.control.vmin, "vmax": self.control.vmax, "event": self.event.option(), "seed": self.seed,
+            "also_event": [e.option() for e in self.more_events if e.type != "none"],
+            "also_attack": [a.model_dump(exclude_none=True) for a in self.more_attacks if a.type != "none"],
             "noise_mag": self.pmu.noise_mag, "noise_ang": self.pmu.noise_ang,
-            "se_sigma": self.control.se_sigma, "qlim": self.qlim,
+            "se_sigma": self.control.se_sigma, "qlim": self.qlim, "realtime": self.realtime,
             "telemetry_s": self.control.telemetry_s, "ack_timeout_s": self.control.ack_timeout_s,
         }
 

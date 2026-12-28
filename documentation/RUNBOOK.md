@@ -36,7 +36,9 @@ Docker instead: `docker build -f docker/Dockerfile -t cps-testbed-cluster .` the
 
 ## 2. Open the dashboard
 
-`http://<server>:1880/dashboard/experiments`, log in as `admin`. The pages:
+`http://localhost:1880/dashboard/experiments` on the server itself, or from your computer through
+`ssh -L 1880:localhost:1880 -L 8080:localhost:8080 user@server`; log in as `admin`. The testbed answers
+on the server only unless `CPS_LISTEN` is changed ([install.md](install.md)). The pages:
 
 | Page | Use it to |
 |---|---|
@@ -44,11 +46,12 @@ Docker instead: `docker build -f docker/Dockerfile -t cps-testbed-cluster .` the
 | Live | follow the running experiment every second |
 | Inside | see what HELICS, GridPACK, NS-3 and the control center compute |
 | Results | open finished runs: summary, voltage at every bus at any moment, charts, commands |
-| Cluster | set compute nodes, MPI slots and where each federate runs |
+| PMU Monitor | watch simulated, software or recorded PMUs in real time ([pmu.md](pmu.md)) |
+| Cluster | set compute nodes, MPI slots and where each federate runs; health and storage of the server |
 | Console | the original IEEE 14 prototype |
 
-The Node-RED editor (the flows behind the pages) is at `http://<server>:1880/`, the API
-documentation at `http://<server>:8080/docs`.
+The Node-RED editor (the flows behind the pages) is at `http://localhost:1880/`, the API
+documentation at `http://localhost:8080/docs`.
 
 ## 3. Run the first experiment
 
@@ -73,7 +76,7 @@ one file holds up to 50 experiments under `scenarios:`.
 ```bash
 sudo -u cps cps-run --case 14 --duration 10 --attack fdi-simple --target 8 --attack-start 3 --attack-end 8
 sudo -u cps cps-run --help                       # every option
-curl -u admin:PASSWORD -F file=@scenarios/demo-ieee14.yaml http://<server>:8080/api/scenarios/file
+curl -u admin:PASSWORD -F file=@scenarios/demo-ieee14.yaml http://localhost:8080/api/scenarios/file
 ```
 
 ## 4. Read the results
@@ -94,7 +97,10 @@ Every run is a folder `/srv/cps/runs/<date>_<time>_<name>/`:
 | `frames.csv`, `ns3_summary.json` | every PMU frame: sent, arrived, latency, status; network summary |
 | `cc_log.csv`, `cc_estimates.csv`, `cc_received.csv` | every PMU set: chi-square test, removed PMUs; estimated and received voltages |
 | `commands_applied.csv` | commands and grid events with their times |
+| `cc_checks.csv` | checks over time: load changes, repeated data, breaker status |
 | `meta.json`, `*_config.json`, `*.log` | settings of the run and each federate's log |
+
+Every field and column: [results.md](results.md).
 
 A figure of the voltage at every bus for a report:
 

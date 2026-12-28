@@ -40,6 +40,28 @@ def control_decision(result, *, enabled=True, cooldown=False):
     return ""
 
 
+def corrected_setpoint(v, v_gen, vset, ctl):
+    """New voltage setpoint for a generator, sized from the violation it has to remove.
+
+    v is the violating bus voltage, v_gen the estimated voltage at the generator's own bus and
+    vset its last reported setpoint. The correction brings v back inside the limit by `margin`,
+    between `step` and `max_step` per command. It is taken from the voltage the generator really
+    holds, which differs from the reported setpoint when the telemetry is old or a reactive limit
+    binds, and always moves the reported setpoint by at least `step` in the right direction.
+    """
+    step, margin = ctl["step"], ctl.get("margin", 0.005)
+    largest = max(step, ctl.get("max_step", 0.05))
+    if v > ctl["vmax"]:
+        size = min(max(v - (ctl["vmax"] - margin), step), largest)
+        new = min(v_gen - size, vset - step)
+    else:
+        missing = ctl["vmin"] + margin - v
+        # a collapsed voltage is a short circuit, not a setpoint problem: do not push hard
+        size = step if missing > ctl.get("fault_depth", 0.1) else min(max(missing, step), largest)
+        new = max(v_gen + size, vset + step)
+    return min(max(new, ctl["vset_min"]), ctl["vset_max"])
+
+
 def default_ack_timeout(max_link_delay_ms, grid_step, rate):
     """Twice the expected maximum application round trip (seconds).
 

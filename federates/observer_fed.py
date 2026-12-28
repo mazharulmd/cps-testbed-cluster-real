@@ -14,6 +14,7 @@ import json, os, sys, time
 import helics as h
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from cpslib import alarms, detectors, timeline
 from cpslib.inside import Inside
 
 
@@ -76,27 +77,36 @@ def main(cfg_path):
         if not done:
             inside.query(fed)
         bus = default_bus
+        watched = {default_bus}
         try:
-            bus = int(json.load(open(watch_path)).get("bus", default_bus))
+            watch = json.load(open(watch_path))
+            watched |= {int(b) for b in watch.get("buses", [])[-20:] + [watch.get("bus", default_bus)] if int(b) in idx}
         except (OSError, ValueError, TypeError):
             pass
         if bus not in idx:
-            bus = default_bus
+            pass
         i = idx[bus]
         step = max(1, len(sets) // 600)     # keep the per-set series light
         gstep = max(1, len(truth) // 900)   # and the per-grid-step ones (dynamic: 30 per second)
         write_atomic(live_path, {
             "run_id": os.path.basename(out), "name": a["name"], "grid": meta["grid_name"], "t": t, "duration": T,
-            "done": done, "bus": bus, "vmax": a["vmax"], "vmin": a["vmin"], "attack": a["attack"],
+            "done": done, "bus": bus, "vmax": a["vmax"], "vmin": a["vmin"], "attack": timeline.attack_label(meta),
             "attack_window": [a["attack_start"], a["attack_end"]] if a["attack"] != "none" else None,
-            "event": a["event"], "mpi_np": a.get("mpi_np"), "cluster": meta.get("cluster"),
+            "attack_windows": timeline.windows(meta),
+            "event": timeline.event_label(a), "mpi_np": a.get("mpi_np"), "cluster": meta.get("cluster"),
             "mode": a.get("mode", "qss"),
             "truth": [[tt, v[i]] for tt, v in truth[::gstep]],
             "estimate": [[tt, v[i]] for tt, v in est[::gstep]],
+            # every user can look at another bus
+            "buses": {str(b): {"truth": [[tt, v[idx[b]]] for tt, v in truth[::gstep]],
+                               "estimate": [[tt, v[idx[b]]] for tt, v in est[::gstep]]} for b in watched if b in idx},
+            "operator_alarms": alarms.from_sets(sets, a["vmin"], a["vmax"]),
             "truth_max": max_true[::gstep],
             "freq": freq[::gstep], "angle_spread": spread[::gstep], "gens": gens_last,
             "est_max": [[s["t"], s["max_v"]] for s in sets[::step]],
             "chi2": [[s["t"], s["J"], s["thr"], s["alarm"]] for s in sets[::step]],
+            "checks": [{"id": n, "title": title, "points": [[s["t"], s["checks"][n][0]] for s in sets[::step] if s.get("checks")]}
+                       for n, title in detectors.NAMES.items()],
             "completeness": [[s["t"], s["complete"]] for s in sets[::step]],
             "alarms": sum(s["alarm"] for s in sets), "sets": len(sets),
             "violations_seen": sum(1 for s in sets if s["viol"]),

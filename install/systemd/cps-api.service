@@ -7,11 +7,13 @@ Wants=network-online.target
 Type=simple
 User=cps
 Group=cps
+# this computer only, unless cps.env sets another address
+Environment=CPS_LISTEN=127.0.0.1
 EnvironmentFile=/etc/cps/cps.env
 Environment=PATH=/opt/cps/venv/bin:/opt/cps/helics/bin:/usr/local/bin:/usr/bin:/bin
 ExecStartPre=/opt/cps/venv/bin/python /opt/cps/testbed/install/configure.py
 WorkingDirectory=/opt/cps/testbed/webapp
-ExecStart=/opt/cps/venv/bin/uvicorn app:app --host 0.0.0.0 --port 8080
+ExecStart=/opt/cps/venv/bin/uvicorn app:app --host ${CPS_LISTEN} --port 8080
 Restart=on-failure
 RestartSec=5
 # experiments are child processes of the API; stop them with it

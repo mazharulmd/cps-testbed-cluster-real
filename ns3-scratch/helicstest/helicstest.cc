@@ -3,6 +3,7 @@
 #include "ns3/internet-module.h"
 #include "ns3/point-to-point-module.h"
 #include "ns3/applications-module.h"
+#include "ns3/traffic-control-module.h"
 #include "helics/application_api/ValueFederate.hpp"
 #include "json.hpp"
 #include <algorithm>
@@ -247,7 +248,7 @@ struct Rec
 
 struct Buf
 {
-  std::map<size_t, std::pair<double, json>> data; // pmu index -> (arrival, phasors)
+  std::map<size_t, std::pair<double, json>> data; // pmu index -> (arrival, frame)
   bool released = false;
   bool scheduled = false;
 };
@@ -256,6 +257,7 @@ static double rate = 30, pdcWaitS = 0.02, procMs = 2, jitterMs = 2, noiseMag = 0
 static std::vector<Pmu> pmus;
 static std::map<uint32_t, size_t> byId;
 static std::vector<std::vector<cplx>> state;
+static std::vector<json> breakers;                   // status bits per PMU, null while all are closed
 static bool haveState = false;
 static std::map<uint64_t, Buf> bufs;
 static std::map<std::pair<uint64_t, uint32_t>, Rec> recs;
@@ -266,6 +268,8 @@ static double telemetryS = 2.0;
 static uint64_t telemetrySent = 0, telemetryDelivered = 0, acksSent = 0, acksDelivered = 0;
 static Ptr<NormalRandomVariable> noise;
 static Ptr<UniformRandomVariable> uni;
+static Ptr<UniformRandomVariable> attackUni;          // own stream, so attacks do not change the noise
+static Ptr<NormalRandomVariable> attackNoise;
 static Ptr<Socket> ccCmdSock;
 static std::map<uint32_t, Ipv4Address> genAddr;
 static uint64_t cmdSent = 0, cmdDelivered = 0;
@@ -280,22 +284,41 @@ static std::vector<Stat> stats;                      // per PMU, same order as p
 static uint64_t setsReleased = 0, setsComplete = 0;
 static double releaseLatSum = 0;                     // s, over released sets
 
-// attack: applied to frames of the target PMUs between start and end
-static std::string atkType = "none";
-static double atkStart = 0, atkEnd = 0, atkDelayMs = 0;
-static std::set<uint32_t> atkBuses;
-static std::map<uint32_t, std::vector<std::pair<uint32_t, cplx>>> atkDeltas;
-// adaptive FDI: sensitivities h per channel; c is recomputed from the target's voltage
-static std::map<uint32_t, std::vector<std::pair<uint32_t, cplx>>> atkCoef;
-static int64_t atkRefBus = -1;
-static uint32_t atkRefCh = 0;
-static double atkVFake = 0;
-static double atkRecordS = 0, atkRampS = 0, atkVset = 1.12;
-static std::set<uint32_t> atkGenBuses;
-// Noisy phasors only: each replay gets the current frame index/time at Sample().
-static std::map<uint32_t, std::vector<std::vector<cplx>>> atkRecording;
-static std::map<uint32_t, size_t> atkReplayPos;
-static uint64_t replayed = 0, cmdsDropped = 0, cmdsDelayed = 0, cmdsForged = 0;
+// One attack of the run, active on its targets between start and end. A run can have several,
+// overlapping or not; they are applied to a frame in the order of the configuration.
+struct Attack
+{
+  std::string type = "none";
+  double start = 0, end = 0, delayMs = 0, recordS = 0, rampS = 0, vset = 1.12;
+  double angle = 0, drift = 0;                       // GPS spoofing: rad, rad/s
+  double dropRate = 1, periodS = 0, burstS = 0;      // dropout: share of the frames, bursts
+  double floodMbps = 0;                              // dos-flood
+  uint32_t region = 0;                               // dos-flood, mitm: the regional router
+  std::map<uint32_t, std::vector<uint32_t>> channels; // status-fake: channels per PMU
+  bool reportOpen = true;
+  bool heard = false;                                // mitm: last true voltage of the target, and its frame
+  uint64_t heardK = 0;
+  cplx lastRef;
+  double bias = 0, extraNoise = 0;                   // sensor faults (relative)
+  std::map<uint32_t, std::vector<cplx>> stuck;       // sensor-stuck: the first frame of the window
+  std::set<uint32_t> buses, genBuses;                // target PMUs and generators
+  std::map<uint32_t, std::vector<std::pair<uint32_t, cplx>>> deltas;
+  // adaptive FDI: sensitivities h per channel; c is recomputed from the target's voltage
+  std::map<uint32_t, std::vector<std::pair<uint32_t, cplx>>> coef;
+  int64_t refBus = -1;
+  uint32_t refCh = 0;
+  double vFake = 0;
+  // Noisy phasors only: each replay gets the current frame index/time at Sample().
+  std::map<uint32_t, std::vector<std::vector<cplx>>> recording;
+  std::map<uint32_t, size_t> replayPos;
+
+  bool active (double t) const { return type != "none" && t >= start && t < end; }
+  bool fdi () const { return type == "fdi" || type == "coordinated"; }
+};
+static std::vector<Attack> attacks;
+static uint64_t replayed = 0, cmdsDropped = 0, cmdsDelayed = 0, cmdsForged = 0, feedbackDropped = 0, feedbackFalsified = 0;
+static uint64_t floodSent = 0, backboneDropped = 0, rewritten = 0;
+static std::map<size_t, Ptr<Socket>> floodSock;
 
 void
 Release (uint64_t k)
@@ -307,7 +330,10 @@ Release (uint64_t k)
   json pm = json::object ();
   for (auto &[i, v] : b.data)
     {
-      pm[std::to_string (pmus[i].bus)] = {{"arr", v.first}, {"ph", v.second}};
+      json &out = pm[std::to_string (pmus[i].bus)];
+      out = {{"arr", v.first}, {"ph", v.second["ph"]}};
+      if (v.second.contains ("st"))
+        out["st"] = v.second["st"];
       Rec &r = recs[{k, pmus[i].id}];
       r.arr = v.first;
       r.status = "delivered";
@@ -342,7 +368,7 @@ PdcReceive (Ptr<Socket> socket)
           stats[i].late++;
           continue;
         }
-      b.data[i] = {Simulator::Now ().GetSeconds (), f["ph"]};
+      b.data[i] = {Simulator::Now ().GetSeconds (), f};
       if (b.data.size () == pmus.size ())
         Release (k);
       else if (!b.scheduled)
@@ -369,19 +395,21 @@ void
 Sample (uint64_t k)
 {
   double t = k / rate;
-  bool atkOn = atkType != "none" && t >= atkStart && t < atkEnd;
-  bool fdi = atkType == "fdi" || atkType == "coordinated";
-  double scale = atkRampS > 0 ? std::min (1.0, std::max (0.0, (t - atkStart) / atkRampS)) : 1.0;
-  cplx c (0, 0);
-  bool adaptive = false;
-  if (atkOn && fdi && atkRefBus >= 0)
-    for (size_t i = 0; i < pmus.size (); ++i)
-      if (pmus[i].bus == uint32_t (atkRefBus) && atkRefCh < state[i].size ())
-        {
-          cplx v = state[i][atkRefCh];
-          c = std::polar (atkVFake - std::abs (v), std::arg (v));
-          adaptive = true;
-        }
+  std::vector<cplx> shift (attacks.size (), cplx (0, 0));      // adaptive FDI: state change of this frame
+  std::vector<bool> adaptive (attacks.size (), false);
+  for (size_t n = 0; n < attacks.size (); ++n)
+    {
+      const Attack &a = attacks[n];
+      if (!a.active (t) || !a.fdi () || a.refBus < 0)
+        continue;
+      for (size_t i = 0; i < pmus.size (); ++i)
+        if (pmus[i].bus == uint32_t (a.refBus) && a.refCh < state[i].size ())
+          {
+            cplx v = state[i][a.refCh];
+            shift[n] = std::polar (a.vFake - std::abs (v), std::arg (v));
+            adaptive[n] = true;
+          }
+    }
   for (size_t i = 0; i < pmus.size (); ++i)
     {
       Pmu &p = pmus[i];
@@ -389,43 +417,97 @@ Sample (uint64_t k)
       for (cplx &c : ph)
         c = std::polar (std::abs (c) * (1 + noiseMag * noise->GetValue ()),
                         std::arg (c) + noiseAng * noise->GetValue ());
-      if (atkType == "replay" && atkBuses.count (p.bus) && t >= atkStart - atkRecordS && t < atkStart)
-        atkRecording[p.bus].push_back (ph);
-      bool attacked = atkOn && atkBuses.count (p.bus);
-      if (atkType == "replay" && atkRecording[p.bus].empty ())
-        attacked = false; // a sub-frame recording window may contain no samples
       double extraMs = 0;
-      if (attacked)
+      bool dropped = false, touched = false;
+      for (size_t n = 0; n < attacks.size (); ++n)
+        {
+          Attack &a = attacks[n];
+          if (!a.buses.count (p.bus))
+            continue;
+          if (a.type == "replay" && t >= a.start - a.recordS && t < a.start)
+            a.recording[p.bus].push_back (ph);
+          if (!a.active (t))
+            continue;
+          if (a.type == "replay" && a.recording[p.bus].empty ())
+            continue; // a sub-frame recording window may contain no samples
+          if (a.type == "drop" && a.periodS > 0 && std::fmod (t - a.start + 1e-9, a.periodS) >= a.burstS)
+            continue; // between two bursts
+          if (a.type == "drop" && a.dropRate < 1 && attackUni->GetValue () >= a.dropRate)
+            continue;
+          touched = true;
+          double scale = a.rampS > 0 ? std::min (1.0, std::max (0.0, (t - a.start) / a.rampS)) : 1.0;
+          if (a.type == "drop")
+            dropped = true;
+          else if (a.fdi () && adaptive[n])
+            {
+              for (auto &[ch, h] : a.coef[p.bus])
+                if (ch < ph.size ())
+                  ph[ch] += scale * h * shift[n];
+            }
+          else if (a.fdi ())
+            {
+              for (auto &[ch, d] : a.deltas[p.bus])
+                if (ch < ph.size ())
+                  ph[ch] += scale * d;
+            }
+          else if (a.type == "replay")
+            {
+              auto &recording = a.recording[p.bus];
+              ph = recording[a.replayPos[p.bus]++ % recording.size ()];
+              replayed++;
+            }
+          else if (a.type == "gps-spoof")
+            {
+              // a wrong clock turns every phasor of the PMU by the same angle; magnitudes stay right
+              cplx turn = std::polar (1.0, a.angle + a.drift * (t - a.start));
+              for (cplx &c : ph)
+                c *= turn;
+            }
+          else if (a.type == "sensor-bias")
+            {
+              for (cplx &c : ph)
+                c *= 1 + a.bias;
+            }
+          else if (a.type == "sensor-stuck")
+            ph = a.stuck.try_emplace (p.bus, ph).first->second;
+          else if (a.type == "sensor-noise")
+            {
+              for (cplx &c : ph)
+                {
+                  double m = attackNoise->GetValue (), g = attackNoise->GetValue ();
+                  c *= std::polar (std::max (0.0, 1 + a.extraNoise * m), a.extraNoise * g);
+                }
+            }
+          else if (a.type == "delay")
+            extraMs += a.delayMs;
+        }
+      if (touched)
         {
           recs[{k, p.id}].attacked = true;
           stats[i].attacked++;
-          if (atkType == "drop")
-            {
-              recs[{k, p.id}].status = "dropped_by_attack";
-              stats[i].dropped++;
-              continue;
-            }
-          if (fdi && adaptive)
-            for (auto &[ch, h] : atkCoef[p.bus])
-              if (ch < ph.size ())
-                ph[ch] += scale * h * c;
-          if (fdi && !adaptive)
-            for (auto &[ch, d] : atkDeltas[p.bus])
-              if (ch < ph.size ())
-                ph[ch] += scale * d;
-          if (atkType == "replay")
-            {
-              auto &recording = atkRecording[p.bus];
-              ph = recording[atkReplayPos[p.bus]++ % recording.size ()];
-              replayed++;
-            }
-          if (atkType == "delay")
-            extraMs = atkDelayMs;
+        }
+      if (dropped)
+        {
+          recs[{k, p.id}].status = "dropped_by_attack";
+          stats[i].dropped++;
+          continue;
         }
       json arr = json::array ();
       for (cplx &c : ph)
         arr.push_back ({c.real (), c.imag ()});
       json f = {{"id", p.id}, {"k", k}, {"ph", arr}};
+      json status = breakers[i];
+      for (const Attack &a : attacks)
+        if (a.type == "status-fake" && a.active (t) && a.channels.count (p.bus))
+          {
+            if (status.is_null ())
+              status = std::vector<int> (ph.size (), 1);
+            for (uint32_t c : a.channels.at (p.bus))
+              if (c < status.size ())
+                status[c] = a.reportOpen ? 0 : 1;
+          }
+      if (!status.is_null ())
+        f["st"] = status;
       double delayMs = procMs + jitterMs * uni->GetValue () + extraMs;
       Simulator::Schedule (MilliSeconds (delayMs), &SendFrame, i, k, f.dump ());
     }
@@ -478,6 +560,22 @@ SendGeneratorPacket (json packet)
   uint32_t bus = packet["gen_bus"].get<uint32_t> ();
   if (!genFeedbackSock.count (bus))
     return;
+  double t = Simulator::Now ().GetSeconds ();
+  for (const Attack &a : attacks)
+    {
+      if (!a.active (t) || !a.genBuses.count (bus))
+        continue;
+      if (a.type == "fb-drop")
+        {
+          feedbackDropped++;
+          return;
+        }
+      if (a.type == "fb-fake") // the control center believes this setpoint
+        {
+          packet["vset"] = a.vset;
+          feedbackFalsified++;
+        }
+    }
   std::string s = packet.dump ();
   genFeedbackSock[bus]->Send (Create<Packet> ((const uint8_t *) s.data (), s.size ()));
   if (packet.value ("type", std::string ()) == "telemetry")
@@ -517,37 +615,152 @@ SendCommand (json cmd)
     return;
   cmdSent++;
   double t = Simulator::Now ().GetSeconds ();
-  if (t >= atkStart && t < atkEnd && atkGenBuses.count (bus))
+  double extraMs = 0;
+  for (const Attack &a : attacks)
     {
-      if (atkType == "cmd-drop")
+      if (!a.active (t) || !a.genBuses.count (bus))
+        continue;
+      if (a.type == "cmd-drop")
         {
           cmdsDropped++;
           return;
         }
-      if (atkType == "cmd-delay")
-        {
-          cmdsDelayed++;
-          Simulator::Schedule (Seconds (atkDelayMs / 1000.0), &TransmitCommand, cmd);
-          return;
-        }
+      if (a.type == "cmd-delay")
+        extraMs += a.delayMs;
+    }
+  if (extraMs > 0)
+    {
+      cmdsDelayed++;
+      Simulator::Schedule (Seconds (extraMs / 1000.0), &TransmitCommand, cmd);
+      return;
     }
   TransmitCommand (cmd);
 }
 
 void
-ForgeCommands ()
+ForgeCommands (size_t n)
 {
+  const Attack &a = attacks[n];
   // Attacker impersonates the CC using its source socket. The forged packet
   // traverses the normal UDP generator link; cc/commands never contains it.
-  for (uint32_t bus : atkGenBuses)
+  for (uint32_t bus : a.genBuses)
     {
       if (!genAddr.count (bus))
         continue;
-      json cmd = {{"id", "attack:forged:" + std::to_string (bus)}, {"gen_bus", bus},
-                  {"vset", atkVset}, {"issued_t", atkStart}, {"reason", "attack: forged command"}};
+      std::string id = "attack:forged:" + (n ? std::to_string (n + 1) + ":" : std::string ()) + std::to_string (bus);
+      json cmd = {{"id", id}, {"gen_bus", bus}, {"vset", a.vset}, {"issued_t", a.start}, {"reason", "attack: forged command"}};
       cmdsForged++;
       SendCommand (cmd);
     }
+}
+
+// dos-flood: a rogue host sends packets nobody wants over the backbone
+void
+Flood (size_t n)
+{
+  const Attack &a = attacks[n];
+  if (!a.active (Simulator::Now ().GetSeconds ()))
+    return;
+  const uint32_t size = 1000;
+  floodSock[n]->Send (Create<Packet> (size));
+  floodSent++;
+  Simulator::Schedule (Seconds ((size + 30) * 8 / (a.floodMbps * 1e6)), &Flood, n); // with IP, UDP and PPP headers
+}
+
+// mitm: a device without an IP address on the line between a regional router and the backbone.
+// It passes every packet on and rewrites the PMU frames it wants to change.
+// A frame that has to change waits here for the frame of the target's own PMU with the same
+// number, at most HOLD_MS, so that all changes agree also when the voltage jumps.
+const int HOLD_MS = 12;
+void
+PassOn (Ptr<NetDevice> out, Ptr<const Packet> packet, uint16_t protocol, int waited)
+{
+  Ptr<Packet> p = packet->Copy ();
+  Ipv4Header ip;
+  UdpHeader udp;
+  if (protocol == 0x0800 && p->PeekHeader (ip) && ip.GetProtocol () == 17 && ip.IsLastFragment () && !ip.GetFragmentOffset ())
+    {
+      p->RemoveHeader (ip);
+      p->RemoveHeader (udp);
+      std::string s (p->GetSize (), '\0');
+      p->CopyData ((uint8_t *) s.data (), s.size ());
+      json f = udp.GetDestinationPort () == 4713 ? json::parse (s, nullptr, false) : json ();
+      if (f.is_object () && byId.count (f["id"].get<uint32_t> ()))
+        {
+          size_t i = byId[f["id"].get<uint32_t> ()];
+          uint32_t bus = pmus[i].bus;
+          double t = Simulator::Now ().GetSeconds ();
+          bool changed = false;
+          auto get = [&] (uint32_t c) { return cplx (f["ph"][c][0], f["ph"][c][1]); };
+          auto add = [&] (uint32_t c, cplx d) {
+            if (c >= f["ph"].size ())
+              return;
+            cplx v = get (c) + d;
+            f["ph"][c] = {v.real (), v.imag ()};
+          };
+          for (Attack &a : attacks)
+            {
+              if (a.type != "mitm")
+                continue;
+              if (a.refBus == int64_t (bus))
+                {
+                  a.lastRef = get (a.refCh);
+                  a.heard = true;
+                  a.heardK = f["k"].get<uint64_t> ();
+                }
+              if (!a.active (t) || !a.buses.count (bus))
+                continue;
+              if (a.refBus >= 0 && a.heardK < f["k"].get<uint64_t> () && waited < HOLD_MS)
+                {
+                  Simulator::Schedule (MilliSeconds (1), &PassOn, out, packet, protocol, waited + 1);
+                  return;
+                }
+              double scale = a.rampS > 0 ? std::min (1.0, (t - a.start) / a.rampS) : 1.0;
+              if (a.heard)
+                {
+                  cplx shift = std::polar (a.vFake - std::abs (a.lastRef), std::arg (a.lastRef));
+                  for (auto &[ch, h] : a.coef[bus])
+                    add (ch, scale * h * shift);
+                }
+              else
+                for (auto &[ch, d] : a.deltas[bus])
+                  add (ch, scale * d);
+              changed = true;
+            }
+          if (changed)
+            {
+              s = f.dump ();
+              rewritten++;
+              recs[{f["k"].get<uint64_t> (), pmus[i].id}].attacked = true;
+              stats[i].attacked++;
+            }
+        }
+      p = Create<Packet> ((const uint8_t *) s.data (), s.size ());
+      p->AddHeader (udp);
+      ip.SetPayloadSize (p->GetSize ());
+      p->AddHeader (ip);
+    }
+  out->Send (p, out->GetBroadcast (), protocol);
+}
+
+bool
+Intercept (Ptr<NetDevice> out, Ptr<NetDevice>, Ptr<const Packet> packet, uint16_t protocol, const Address &)
+{
+  PassOn (out, packet, protocol, 0);
+  return true;
+}
+
+void
+BackboneDrop (Ptr<const Packet>)
+{
+  backboneDropped++;
+}
+
+void
+Discard (Ptr<Socket> socket)
+{
+  while (socket->Recv ())
+    ;
 }
 
 double
@@ -557,6 +770,50 @@ Percentile (std::vector<double> v, double q)
     return 0;
   std::sort (v.begin (), v.end ());
   return v[std::min (v.size () - 1, size_t (q * (v.size () - 1) + 0.5))];
+}
+
+Attack
+ParseAttack (const json &atk)
+{
+  Attack a;
+  a.type = atk.value ("type", "none");
+  a.start = atk.value ("start", 0.0);
+  a.end = atk.value ("end", 0.0);
+  a.delayMs = atk.value ("delay_ms", 0.0);
+  a.recordS = atk.value ("record_s", std::min (a.start, a.end - a.start));
+  a.rampS = atk.value ("ramp_s", 0.0);
+  a.vset = atk.value ("vset", 1.12);
+  a.dropRate = atk.value ("drop_rate", 1.0);
+  a.periodS = atk.value ("period_s", 0.0);
+  a.burstS = atk.value ("burst_s", 0.5);
+  a.bias = atk.value ("bias", 0.0);
+  a.extraNoise = atk.value ("noise", 0.0);
+  a.angle = atk.value ("angle_deg", 0.0) * M_PI / 180;
+  a.drift = atk.value ("drift_deg_s", 0.0) * M_PI / 180;
+  a.floodMbps = atk.value ("flood_mbps", 0.0);
+  a.region = atk.value ("region", 0);
+  a.reportOpen = atk.value ("status", std::string ("open")) == "open";
+  json channels = atk.value ("channels", json::object ());
+  for (auto &[bus, list] : channels.items ())
+    a.channels[std::stoul (bus)] = list.get<std::vector<uint32_t>> ();
+  for (auto &b : atk.value ("gen_targets", json::array ()))
+    a.genBuses.insert (b.get<uint32_t> ());
+  for (auto &b : atk.value ("targets", json::array ()))
+    a.buses.insert (b.get<uint32_t> ());
+  json deltas = atk.value ("deltas", json::object ());
+  for (auto &[bus, list] : deltas.items ())
+    for (auto &d : list)
+      {
+        a.deltas[std::stoul (bus)].push_back ({d["ch"].get<uint32_t> (), cplx (d["dre"], d["dim"])});
+        a.coef[std::stoul (bus)].push_back ({d["ch"].get<uint32_t> (), cplx (d.value ("hre", 0.0), d.value ("him", 0.0))});
+      }
+  if (atk.contains ("ref") && atk["ref"].is_object ())
+    {
+      a.refBus = atk["ref"]["bus"].get<int64_t> ();
+      a.refCh = atk["ref"]["ch"].get<uint32_t> ();
+      a.vFake = atk.value ("v_fake", 1.0);
+    }
+  return a;
 }
 
 int
@@ -578,31 +835,12 @@ Run (const std::string &cfgPath)
   RngSeedManager::SetSeed (1);
   RngSeedManager::SetRun (cfg.value ("seed", 1));
 
-  json atk = cfg.value ("attack", json::object ());
-  atkType = atk.value ("type", "none");
-  atkStart = atk.value ("start", 0.0);
-  atkEnd = atk.value ("end", 0.0);
-  atkDelayMs = atk.value ("delay_ms", 0.0);
-  atkRecordS = atk.value ("record_s", std::min (atkStart, atkEnd - atkStart));
-  atkRampS = atk.value ("ramp_s", 0.0);
-  atkVset = atk.value ("vset", 1.12);
-  for (auto &b : atk.value ("gen_targets", json::array ()))
-    atkGenBuses.insert (b.get<uint32_t> ());
-  for (auto &b : atk.value ("targets", json::array ()))
-    atkBuses.insert (b.get<uint32_t> ());
-  json deltas = atk.value ("deltas", json::object ());
-  for (auto &[bus, list] : deltas.items ())
-    for (auto &d : list)
-      {
-        atkDeltas[std::stoul (bus)].push_back ({d["ch"].get<uint32_t> (), cplx (d["dre"], d["dim"])});
-        atkCoef[std::stoul (bus)].push_back ({d["ch"].get<uint32_t> (), cplx (d.value ("hre", 0.0), d.value ("him", 0.0))});
-      }
-  if (atk.contains ("ref") && atk["ref"].is_object ())
-    {
-      atkRefBus = atk["ref"]["bus"].get<int64_t> ();
-      atkRefCh = atk["ref"]["ch"].get<uint32_t> ();
-      atkVFake = atk.value ("v_fake", 1.0);
-    }
+  attacks.push_back (ParseAttack (cfg.value ("attack", json::object ())));
+  for (auto &a : cfg.value ("more_attacks", json::array ()))
+    attacks.push_back (ParseAttack (a));
+  std::string attackNames;
+  for (auto &a : attacks)
+    attackNames += (attackNames.empty () ? "" : " + ") + a.type;
 
   // topology: star of PMU and generator nodes around the control-center node
   NodeContainer cc;
@@ -619,10 +857,115 @@ Run (const std::string &cfgPath)
   std::string accessRate = cfg.value ("access_rate", "10Mbps");
   int64_t stream = 100;
 
+  // shared network: PMUs and generators -> regional routers -> gateway -> backbone link -> control center
+  const bool shared = cfg.contains ("shared");
+  json wan = cfg.value ("shared", json::object ());
+  const uint32_t regions = shared ? wan["regions"].get<uint32_t> () : 0;
+  NodeContainer routers, gateway;
+  std::vector<Ipv4AddressHelper> regionAddr;
+  Ipv4StaticRoutingHelper routes;
+  Ipv4Address ccAddr;
+  TrafficControlHelper noQueueDisc; // plain first-in first-out queues, as in simple routers
+  auto defaultRoute = [&] (Ptr<Node> node, Ipv4Address via) {
+    routes.GetStaticRouting (node->GetObject<Ipv4> ())->SetDefaultRoute (via, node->GetNDevices () - 1);
+  };
+  if (shared)
+    {
+      routers.Create (regions);
+      gateway.Create (1);
+      stack.Install (routers);
+      stack.Install (gateway);
+      PointToPointHelper p2p;
+      p2p.SetQueue ("ns3::DropTailQueue", "MaxSize", StringValue (std::to_string (wan.value ("queue_packets", 100)) + "p"));
+      p2p.SetDeviceAttribute ("DataRate", StringValue (std::to_string (uint64_t (wan["backbone_mbps"].get<double> () * 1e6)) + "bps"));
+      p2p.SetChannelAttribute ("Delay", TimeValue (MicroSeconds (500)));
+      NetDeviceContainer d = p2p.Install (gateway.Get (0), cc.Get (0));
+      Ipv4AddressHelper back;
+      back.SetBase ("192.168.0.0", "255.255.255.252");
+      Ipv4InterfaceContainer ifc = back.Assign (d);
+      noQueueDisc.Uninstall (d);
+      // a full device queue stops the layer above, which then drops what it should send
+      gateway.Get (0)->GetObject<TrafficControlLayer> ()->TraceConnectWithoutContext ("TcDrop", MakeCallback (&BackboneDrop));
+      ccAddr = ifc.GetAddress (1);
+      defaultRoute (cc.Get (0), ifc.GetAddress (0));
+      p2p.SetDeviceAttribute ("DataRate", StringValue ("1Gbps"));
+      for (uint32_t r = 0; r < regions; ++r)
+        {
+          bool tapped = false;
+          for (const Attack &a : attacks)
+            tapped = tapped || (a.type == "mitm" && a.region == r);
+          NetDeviceContainer line;
+          if (tapped)
+            {
+              Ptr<Node> tap = CreateObject<Node> ();
+              p2p.SetChannelAttribute ("Delay", TimeValue (MicroSeconds (250)));
+              NetDeviceContainer inner = p2p.Install (routers.Get (r), tap), outer = p2p.Install (tap, gateway.Get (0));
+              p2p.SetChannelAttribute ("Delay", TimeValue (MicroSeconds (500)));
+              inner.Get (1)->SetReceiveCallback (MakeBoundCallback (&Intercept, outer.Get (0)));
+              outer.Get (0)->SetReceiveCallback (MakeBoundCallback (&Intercept, inner.Get (1)));
+              line = NetDeviceContainer (inner.Get (0), outer.Get (1));
+            }
+          else
+            line = p2p.Install (routers.Get (r), gateway.Get (0));
+          Ipv4AddressHelper middle;
+          middle.SetBase (("192.168." + std::to_string (r + 1) + ".0").c_str (), "255.255.255.252");
+          Ipv4InterfaceContainer li = middle.Assign (line);
+          noQueueDisc.Uninstall (line);
+          defaultRoute (routers.Get (r), li.GetAddress (1));
+          std::string net = "10." + std::to_string (r + 1) + ".0.0";
+          routes.GetStaticRouting (gateway.Get (0)->GetObject<Ipv4> ())
+              ->AddNetworkRouteTo (net.c_str (), "255.255.0.0", li.GetAddress (0), gateway.Get (0)->GetNDevices () - 1);
+          Ipv4AddressHelper access;
+          access.SetBase (net.c_str (), "255.255.255.252");
+          regionAddr.push_back (access);
+        }
+      Ptr<Socket> sink = Socket::CreateSocket (cc.Get (0), UdpSocketFactory::GetTypeId ());
+      sink->Bind (InetSocketAddress (Ipv4Address::GetAny (), 9));
+      sink->SetRecvCallback (MakeCallback (&Discard));
+      for (size_t n = 0; n < attacks.size (); ++n)
+        {
+          if (attacks[n].type != "dos-flood")
+            continue;
+          uint32_t r = attacks[n].region;
+          Ptr<Node> host = CreateObject<Node> ();
+          stack.Install (host);
+          NetDeviceContainer hd = p2p.Install (host, routers.Get (r));
+          Ipv4InterfaceContainer hi = regionAddr[r].Assign (hd);
+          regionAddr[r].NewNetwork ();
+          noQueueDisc.Uninstall (hd);
+          defaultRoute (host, hi.GetAddress (1));
+          floodSock[n] = Socket::CreateSocket (host, UdpSocketFactory::GetTypeId ());
+          floodSock[n]->Bind ();
+          floodSock[n]->Connect (InetSocketAddress (ccAddr, 9));
+          Simulator::Schedule (Seconds (attacks[n].start), &Flood, n);
+        }
+    }
+  // one access link: to the control center itself, or to the regional router
+  auto connect = [&] (Ptr<Node> node, const json &c, NetDeviceContainer &d) {
+    double delayMs = c["delay_ms"];
+    uint32_t r = c.value ("region", 0);
+    PointToPointHelper p2p;
+    p2p.SetDeviceAttribute ("DataRate", StringValue (accessRate));
+    if (shared)
+      delayMs = std::max (0.05, delayMs - 1); // the two links behind the router take 0.5 ms each
+    p2p.SetChannelAttribute ("Delay", TimeValue (MicroSeconds (int64_t (delayMs * 1000))));
+    d = p2p.Install (node, shared ? routers.Get (r) : cc.Get (0));
+    Ipv4AddressHelper &pool = shared ? regionAddr[r] : addr;
+    Ipv4InterfaceContainer ifc = pool.Assign (d);
+    pool.NewNetwork ();
+    if (shared)
+      defaultRoute (node, ifc.GetAddress (1));
+    return std::make_pair (ifc.GetAddress (0), shared ? ccAddr : ifc.GetAddress (1));
+  };
+
   noise = CreateObject<NormalRandomVariable> ();
   uni = CreateObject<UniformRandomVariable> ();
   noise->SetStream (1);
   uni->SetStream (2);
+  attackUni = CreateObject<UniformRandomVariable> ();
+  attackNoise = CreateObject<NormalRandomVariable> ();
+  attackUni->SetStream (3);
+  attackNoise->SetStream (4);
 
   Ptr<Socket> pdcSock = Socket::CreateSocket (cc.Get (0), UdpSocketFactory::GetTypeId ());
   pdcSock->Bind (InetSocketAddress (Ipv4Address::GetAny (), 4713));
@@ -632,10 +975,8 @@ Run (const std::string &cfgPath)
     {
       json &pc = cfg["pmus"][i];
       Pmu p{pc["id"], pc["bus"], pc["nch"], pc["delay_ms"], nullptr};
-      PointToPointHelper p2p;
-      p2p.SetDeviceAttribute ("DataRate", StringValue (accessRate));
-      p2p.SetChannelAttribute ("Delay", TimeValue (MicroSeconds (int64_t (p.delayMs * 1000))));
-      NetDeviceContainer d = p2p.Install (pmuNodes.Get (i), cc.Get (0));
+      NetDeviceContainer d;
+      auto [ownAddr, peerAddr] = connect (pmuNodes.Get (i), pc, d);
       if (loss > 0)
         {
           Ptr<RateErrorModel> em = CreateObject<RateErrorModel> ();
@@ -644,14 +985,13 @@ Run (const std::string &cfgPath)
           em->AssignStreams (stream++);
           d.Get (1)->SetAttribute ("ReceiveErrorModel", PointerValue (em));
         }
-      Ipv4InterfaceContainer ifc = addr.Assign (d);
-      addr.NewNetwork ();
       p.sock = Socket::CreateSocket (pmuNodes.Get (i), UdpSocketFactory::GetTypeId ());
       p.sock->Bind ();
-      p.sock->Connect (InetSocketAddress (ifc.GetAddress (1), 4713));
+      p.sock->Connect (InetSocketAddress (peerAddr, 4713));
       byId[p.id] = pmus.size ();
       pmus.push_back (p);
       state.push_back (std::vector<cplx> (p.nch, cplx (0, 0)));
+      breakers.push_back (nullptr);
     }
 
   Ptr<Socket> genRx = Socket::CreateSocket (cc.Get (0), UdpSocketFactory::GetTypeId ());
@@ -662,16 +1002,12 @@ Run (const std::string &cfgPath)
     {
       json &gc = cfg["gens"][g];
       uint32_t bus = gc["bus"];
-      PointToPointHelper p2p;
-      p2p.SetDeviceAttribute ("DataRate", StringValue (accessRate));
-      p2p.SetChannelAttribute ("Delay", TimeValue (MicroSeconds (int64_t (gc["delay_ms"].get<double> () * 1000))));
-      NetDeviceContainer d = p2p.Install (genNodes.Get (g), cc.Get (0));
-      Ipv4InterfaceContainer ifc = addr.Assign (d);
-      addr.NewNetwork ();
-      genAddr[bus] = ifc.GetAddress (0);
+      NetDeviceContainer d;
+      auto [ownAddr, peerAddr] = connect (genNodes.Get (g), gc, d);
+      genAddr[bus] = ownAddr;
       Ptr<Socket> feedback = Socket::CreateSocket (genNodes.Get (g), UdpSocketFactory::GetTypeId ());
       feedback->Bind ();
-      feedback->Connect (InetSocketAddress (ifc.GetAddress (1), 5001));
+      feedback->Connect (InetSocketAddress (peerAddr, 5001));
       genFeedbackSock[bus] = feedback;
       Ptr<Socket> s = Socket::CreateSocket (genNodes.Get (g), UdpSocketFactory::GetTypeId ());
       s->Bind (InetSocketAddress (Ipv4Address::GetAny (), 5000));
@@ -679,9 +1015,11 @@ Run (const std::string &cfgPath)
     }
   ccCmdSock = Socket::CreateSocket (cc.Get (0), UdpSocketFactory::GetTypeId ());
   ccCmdSock->Bind ();
-  Ipv4GlobalRoutingHelper::PopulateRoutingTables ();
-  if (atkType == "cmd-inject" || atkType == "coordinated")
-    Simulator::Schedule (Seconds (atkStart), &ForgeCommands);
+  if (!shared) // the shared network has fixed routes
+    Ipv4GlobalRoutingHelper::PopulateRoutingTables ();
+  for (size_t n = 0; n < attacks.size (); ++n)
+    if (attacks[n].type == "cmd-inject" || attacks[n].type == "coordinated")
+      Simulator::Schedule (Seconds (attacks[n].start), &ForgeCommands, n);
 
   // HELICS federation: grid measurements in, aligned PDC sets out; commands both ways
   helics::FederateInfo fi;
@@ -702,7 +1040,7 @@ Run (const std::string &cfgPath)
   const uint64_t statusEvery = std::max<uint64_t> (1, uint64_t (std::llround (rate / 2)));
   fed->enterExecutingMode ();
   std::cout << "[NS3] " << pmus.size () << " PMUs -> PDC at " << rate << " frames/s, loss " << loss
-            << ", attack " << atkType << std::endl;
+            << ", attack " << attackNames << std::endl;
 
   // HELICS can report an input as updated again without a new publication, so the
   // last payload handled is remembered and repeats are ignored
@@ -761,6 +1099,9 @@ Run (const std::string &cfgPath)
                   for (size_t c = 0; c < it->size () && c < state[i].size (); ++c)
                     state[i][c] = cplx ((*it)[c][0], (*it)[c][1]);
                 }
+              json st = m.value ("breakers", json::object ());
+              for (size_t i = 0; i < pmus.size (); ++i)
+                breakers[i] = st.value (std::to_string (pmus[i].bus), json ());
               haveState = true;
             }
         }
@@ -781,14 +1122,17 @@ Run (const std::string &cfgPath)
               pm.push_back ({pmus[i].bus, pmus[i].delayMs, st.sent, st.delivered, st.late, st.dropped,
                              st.attacked, std::round (st.lastLatMs * 100) / 100});
             }
-          bool atkOn = atkType != "none" && k / rate >= atkStart && k / rate < atkEnd;
+          std::string activeNames;
+          for (auto &a : attacks)
+            if (a.active (k / rate))
+              activeNames += (activeNames.empty () ? "" : " + ") + a.type;
           pubStatus.publish (json ({{"t", k / rate},
                                     {"pmus", pm},
                                     {"pdc", {{"sets", setsReleased}, {"complete", setsComplete},
                                              {"release_ms", setsReleased ? 1000 * releaseLatSum / setsReleased : 0},
                                              {"waiting", bufs.size () - setsReleased}, {"wait_ms", pdcWaitS * 1000}}},
                                     {"commands", {{"sent", cmdSent}, {"delivered", cmdDelivered}}},
-                                    {"attack", {{"type", atkType}, {"active", atkOn}}},
+                                    {"attack", {{"type", activeNames.empty () ? attackNames : activeNames}, {"active", !activeNames.empty ()}}},
                                     {"events", Simulator::GetEventCount ()}})
                                  .dump ());
         }
@@ -848,6 +1192,11 @@ Run (const std::string &cfgPath)
                   {"cmds_dropped", cmdsDropped},
                   {"cmds_delayed", cmdsDelayed},
                   {"cmds_forged", cmdsForged},
+                  {"feedback_dropped", feedbackDropped},
+                  {"flood_packets", floodSent},
+                  {"backbone_dropped", backboneDropped},
+                  {"frames_rewritten", rewritten},
+                  {"feedback_falsified", feedbackFalsified},
                   {"telemetry_sent", telemetrySent},
                   {"telemetry_delivered", telemetryDelivered},
                   {"acks_sent", acksSent},

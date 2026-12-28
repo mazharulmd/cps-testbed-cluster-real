@@ -210,6 +210,8 @@ DSF_XML = """<?xml version="1.0" encoding="utf-8"?>
 def dsf_events(event, topo, dt):
     """Scheduled grid events in GridPACK's input format; times are put on the integration grid
     (GridPACK matches them to the step times)."""
+    if not isinstance(event, dict):        # several events
+        return [line for e in event for line in dsf_events(e, topo, dt)]
     on_grid = lambda t: round(round(t / dt) * dt, 9)
     kind = event.get("type")
     if kind == "bus_fault":
@@ -245,7 +247,16 @@ class GridPackDynamicSolver(_MPIServer):
         self.dt = step / max(1, math.ceil(step / max_dt - 1e-9))
         dyr, machines, self.machine_info = machine_data(topo, grid_dir)
         raw, dyr_path = os.path.join(self.dir, "case.raw"), os.path.join(self.dir, "case.dyr")
-        write_raw(raw, topo, machines=machines)
+        # The initial operating point comes from the testbed's own solver. GridPACK switches
+        # generators to their reactive limits but never back; on IEEE 39 that cascades until its
+        # power flow diverges and the simulation starts from nonsense. So GridPACK gets the
+        # voltage every generator really holds as its setpoint, and its own limits stay off.
+        self.V0, _, ok = net.solve_pf(qlim=qlim)
+        if not ok:
+            raise RuntimeError("the initial power flow of the dynamic simulation did not converge")
+        held = {bus: float(abs(self.V0[net.idx[bus]])) for bus in (net.last_qlim if qlim else {})}
+        start = dict(topo, gens=[dict(g, vg=held.get(g["bus"], g["vg"])) for g in topo["gens"]])
+        write_raw(raw, start, machines=machines)
         with open(dyr_path, "w") as fh:
             fh.write(dyr)
         self.gens = sorted(machines, key=lambda k: (k[0], int(k[1])))
@@ -258,18 +269,15 @@ class GridPackDynamicSolver(_MPIServer):
                 for b, g in self.gens]
         xml = os.path.join(self.dir, "input.xml")
         with open(xml, "w") as fh:
-            fh.write(DSF_XML.format(raw=raw, qlim=int(qlim), dyr=dyr_path, T=duration + 1.0,
+            fh.write(DSF_XML.format(raw=raw, qlim=0, dyr=dyr_path, T=duration + 1.0,
                                     dt=f"{self.dt:.10g}",
                                     events="\n".join(dsf_events(event or {}, topo, self.dt)),
                                     observations="\n".join(obs)))
         self.vg0 = {}
-        for g in topo["gens"]:
+        for g in start["gens"]:         # the exciter references start from the voltages really held
             if g["status"]:
                 self.vg0.setdefault(g["bus"], g["vg"])
         self.pending = []
-        # GridPACK reports the bus voltages after the first integration step; at t = 0 the
-        # state is the initial power flow, which the testbed's own solver reproduces
-        self.V0, _, _ = net.solve_pf(qlim=qlim)
         self.server = DSF_SERVER
         self._start(DSF_SERVER, xml, np_, hostfile, log or os.path.join(self.dir, "dsf_server.log"))
 
@@ -294,6 +302,8 @@ class GridPackDynamicSolver(_MPIServer):
             freq[i] = float(f)
         gens = [{"bus": int(b), "id": g, "speed": float(w), "angle": float(a), "p": float(p),
                  "q": float(q), "online": float(on) > 0.5} for b, g, w, a, p, q, on in rows["@@G"]]
+        # GridPACK reports the bus voltages after the first integration step; at t = 0 the
+        # state is the initial power flow
         if t <= 1e-12 and not np.all(np.abs(V) > 1e-9):
             V = self.V0.copy()
         ok = len(rows["@@V"]) == self.net.n and np.all(np.isfinite(V))

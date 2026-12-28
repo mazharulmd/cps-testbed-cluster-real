@@ -35,6 +35,11 @@ class PmuLayout:
         for p, pm in enumerate(self.pmus):
             for c in range(len(pm["channels"])):
                 self.row[(p, c)] = r; r += 1
+        # buses each channel ties to the measured voltage: the PMU's own, and for a current the far end
+        self.reaches = {}
+        for p, pm in enumerate(self.pmus):
+            for c, (kind, br, end) in enumerate(pm["channels"]):
+                self.reaches[(p, c)] = {net.idx[pm["bus"]]} if kind == "V" else {int(net.f[br]), int(net.t[br])}
         # buses each PMU makes observable: its own and the far ends of its measured branches
         self.sees = [{net.idx[pm["bus"]]} | {int(net.t[br]) if end == "from" else int(net.f[br])
                                              for kind, br, end in pm["channels"] if kind == "I"}
@@ -44,9 +49,30 @@ class PmuLayout:
         """Dense column of H for one bus: how strongly each channel depends on that bus voltage."""
         return np.asarray(self.Hc[:, bus_index].todense()).ravel()
 
-    def measure(self, V):
-        """Noise-free phasors per PMU, as nested lists [[re, im], ...]."""
+    def branches_between(self, a, b):
+        """Indices of the in-service branches (all parallel circuits) between two buses."""
+        ends = {self.net.idx[a], self.net.idx[b]}
+        return {k for k, (f, t) in enumerate(zip(self.net.f, self.net.t)) if {int(f), int(t)} == ends}
+
+    def breaker_status(self, open_branches):
+        """{pmu bus: [1 closed | 0 open per channel]} for the PMUs that measure an open branch,
+        the digital status word a PMU sends with its phasors. The voltage channel is always 1."""
+        out = {}
+        for pm in self.pmus:
+            st = [0 if kind == "I" and br in open_branches else 1 for kind, br, end in pm["channels"]]
+            if not all(st):
+                out[pm["bus"]] = st
+        return out
+
+    def measure(self, V, open_branches=()):
+        """Noise-free phasors per PMU, as nested lists [[re, im], ...]. The current of an open
+        branch is zero; the other channels depend only on V and their own branch."""
         z = self.H @ V
+        if open_branches:
+            for (p, c), r in self.row.items():
+                kind, br, _ = self.pmus[p]["channels"][c]
+                if kind == "I" and br in open_branches:
+                    z[r] = 0
         out, r = [], 0
         for pm in self.pmus:
             m = len(pm["channels"])

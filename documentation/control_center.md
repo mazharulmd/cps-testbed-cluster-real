@@ -16,6 +16,17 @@ is recorded. `summary.json.control_center.hold_reason_counts` counts sets by
 reason, including sustained bad-data holds during replay. Existing detection
 rates still use `first_alarm`; their meanings have not changed.
 
+## Size of a correction
+
+A command is sized from the violation it has to remove (`corrected_setpoint` in
+`cpslib/control.py`): the violating voltage has to come back to `margin` (0.005 pu) inside the
+limit, with at least `step` (0.01 pu) and at most `max_step` (0.05 pu) per command. The change is
+taken from the estimated voltage at the generator's own bus, because the reported setpoint can be
+old or, at a reactive limit, not the voltage the generator holds. A command also moves the last
+reported setpoint by at least `step` in the right direction. When a voltage is more than 0.1 pu
+below the limit the control center assumes a short circuit and uses only `step`. Setpoints stay
+within 0.95–1.10 pu.
+
 ## Transport and applied state
 
 The grid publishes `grid/generators` every grid step, containing the sample time,
@@ -99,10 +110,12 @@ attack counters retain their meanings. `frames.csv` is unchanged.
 
 ## Validation
 
-Run the pure Python suite without writing bytecode:
+Run the pure Python suite without writing bytecode.
+`/opt/cps/venv/bin/python` below is the Python of an installation; `pytest` has to be added to it or to
+an environment of your own (`pip install -r requirements.txt pytest`).
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 ~/.boss-venv/bin/python -B -m pytest -q
+PYTHONDONTWRITEBYTECODE=1 /opt/cps/venv/bin/python -B -m pytest -q
 ```
 
 Tests use real IEEE 14 estimates and power flows plus an in-memory HELICS double

@@ -1,0 +1,41 @@
+# PMU registry for ieee14, made by federates/pmu/registry.py
+grid: ieee14
+nominal_hz: 60
+rate: 30
+pmus:
+- id: 2
+  name: PMU 2
+  bus: 2
+  address: 127.0.0.1:14712
+  channels:
+  - {name: V2, kind: V, scale: 1.0}
+  - {name: I2-1, kind: I, to: 1, scale: 1.0}
+  - {name: I2-3, kind: I, to: 3, scale: 1.0}
+  - {name: I2-4, kind: I, to: 4, scale: 1.0}
+  - {name: I2-5, kind: I, to: 5, scale: 1.0}
+- id: 7
+  name: PMU 7
+  bus: 7
+  address: 127.0.0.1:14713
+  channels:
+  - {name: V7, kind: V, scale: 1.0}
+  - {name: I7-4, kind: I, to: 4, scale: 1.0}
+  - {name: I7-8, kind: I, to: 8, scale: 1.0}
+  - {name: I7-9, kind: I, to: 9, scale: 1.0}
+- id: 11
+  name: PMU 11
+  bus: 11
+  address: 127.0.0.1:14714
+  channels:
+  - {name: V11, kind: V, scale: 1.0}
+  - {name: I11-6, kind: I, to: 6, scale: 1.0}
+  - {name: I11-10, kind: I, to: 10, scale: 1.0}
+- id: 13
+  name: PMU 13
+  bus: 13
+  address: 127.0.0.1:14715
+  channels:
+  - {name: V13, kind: V, scale: 1.0}
+  - {name: I13-6, kind: I, to: 6, scale: 1.0}
+  - {name: I13-12, kind: I, to: 12, scale: 1.0}
+  - {name: I13-14, kind: I, to: 14, scale: 1.0}

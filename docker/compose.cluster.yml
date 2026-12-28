@@ -31,8 +31,9 @@ services:
       CPS_WEB_PASSWORD: ${CPS_WEB_PASSWORD:-}
       NODERED_ADMIN_HASH: ${NODERED_ADMIN_HASH:-}
     ports:
-      - "1880:1880"
-      - "8080:8080"
+      # this computer only; CPS_PUBLISH=0.0.0.0 opens them to the network (set a password first)
+      - "${CPS_PUBLISH:-127.0.0.1}:1880:1880"
+      - "${CPS_PUBLISH:-127.0.0.1}:8080:8080"
     volumes:
       - shared:/srv/cps
     shm_size: 1g

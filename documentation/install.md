@@ -37,9 +37,19 @@ limits the parallel compile jobs). At the end the script prints the addresses:
 Everything runs on this server; GridPACK uses up to as many MPI ranks as the server has cores
 (`mpi_np` in a scenario file, default `CPS_MPI_NP`).
 
+### Who can reach it
+
+The dashboard and the API answer on the server itself only (`CPS_LISTEN=127.0.0.1` in
+`/etc/cps/cps.env`); see *Remote access*. `CPS_LISTEN=0.0.0.0` opens both to the network.
+**An installation from before this setting becomes local as well when it is updated**; add the
+line `CPS_LISTEN=0.0.0.0` if people use it directly over the network. In Docker the variable
+`CPS_PUBLISH` does the same for the published ports.
+
 ### Logins
 
-Without a password anyone who can reach ports 1880 and 8080 can run experiments. Set one:
+Without a password everyone who can reach ports 1880 and 8080, including every user of the
+server, can run experiments, and change the flows, which means running programs as the user
+`cps`. The *Cluster* page shows a warning until one is set:
 
 ```bash
 sudo cps-passwd          # asks for the password twice; sudo cps-passwd --off removes it
@@ -62,6 +72,24 @@ forwarding*, local 1880 → `localhost:1880` on the server) or from any terminal
 ssh -L 1880:localhost:1880 -L 8080:localhost:8080 user@server
 # then open http://localhost:1880/dashboard/experiments
 ```
+
+### HTTPS
+
+The testbed itself speaks plain HTTP, so a password would cross the network unprotected. For
+direct access without a tunnel keep `CPS_LISTEN=127.0.0.1` and put a web server with HTTPS in
+front, for example Caddy (`sudo apt install caddy`), with this `/etc/caddy/Caddyfile`:
+
+```
+cps.example.edu {
+    reverse_proxy 127.0.0.1:1880
+}
+```
+
+Then `sudo systemctl reload caddy` and open port 443. Caddy gets the certificate itself if the
+name is public and port 80 or 443 is reachable from the internet; inside an institution add
+`tls internal` (browsers then ask to trust Caddy's own authority) or
+`tls /path/cert.pem /path/key.pem`. Browsers do not need port 8080,
+so it can stay closed. Set the password first with `sudo cps-passwd`.
 
 ### Services
 

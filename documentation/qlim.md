@@ -40,7 +40,7 @@ Experiments default to enforcement. Use `--no-qlim` in `run_experiment.py`, or
 base-case/attack planning, the built-in fallback, and GridPACK. For example:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 ~/.boss-venv/bin/python -B federates/run_experiment.py \
+PYTHONDONTWRITEBYTECODE=1 /opt/cps/venv/bin/python -B federates/run_experiment.py \
   --case 118 --solver builtin --event avr:49:1.12:4 --duration 10
 # Add --no-qlim for the historical unconstrained operating point.
 ```
@@ -66,10 +66,13 @@ covers both solves, and the grid log names the released generators. If the secon
 is still wrong, the step uses the built-in solver and `grid_steps.csv` says `builtin`.
 
 The tests cover this with a stand-in server that switches one way. It has not yet been
-run against the real `pf_server`. The initial power flow of dynamic mode is not
-corrected; the six shipped cases do not need it, uploaded grids might.
+run against the real `pf_server`. 
+Dynamic mode does not use GridPACK's limits at all: on IEEE 39 its one-way switching
+cascades until the initial power flow diverges, and the simulation then starts from
+meaningless voltages. The testbed's own solver finds the limited operating point, and
+GridPACK gets the voltage every generator holds there as its setpoint, with `qlim` 0.
 
-Dynamic mode applies this option to the **initial power flow** only. It does not
+Dynamic mode applies this option to the **initial operating point** only (above). It does not
 add machine over/under-excitation limiters to the dynamic models. Its `q_limited`
 column is empty because there is no per-step PV/PQ switching state to report.
 
@@ -149,13 +152,13 @@ release them. Maximum magnitude errors:
 | IEEE 118 AVR 49 at 1.12 | 1.443e-15 | 8.882e-16 |
 
 Pandapower tests use `pytest.importorskip` if that optional package is absent.
-The supplied venv already includes it; no installation is needed.
+`pytest` is not part of an installation; add it with `pip install pytest`, best in an environment of your own.
 
 To reproduce:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 ~/.boss-venv/bin/python -B -m pytest -q
-PYTHONDONTWRITEBYTECODE=1 ~/.boss-venv/bin/python -B -m pytest -q -s tests/test_qlim.py
+PYTHONDONTWRITEBYTECODE=1 /opt/cps/venv/bin/python -B -m pytest -q
+PYTHONDONTWRITEBYTECODE=1 /opt/cps/venv/bin/python -B -m pytest -q -s tests/test_qlim.py
 ```
 
 Regression evidence was obtained using an isolated `git archive HEAD` under

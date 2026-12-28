@@ -494,6 +494,10 @@ $("#busin").addEventListener("keydown", e => { if (e.key === "Enter") $("#busbtn
 window.addEventListener("resize", () => Object.values(charts).forEach(c => c.resize()));
 
 (async () => {
+  // attacks added later, with their default settings (all settings: Node-RED dashboard or a scenario file)
+  const listed = new Set([...document.querySelectorAll('select[name=attack] option')].map(o => o.value));
+  for (const [id, a] of Object.entries((await api("/api/catalog")).attacks))
+    if (!listed.has(id) && id !== "dos-flood" && id !== "mitm") document.querySelector('select[name=attack]').add(new Option(a.name, id));
   const cs = await api("/api/cases");
   cs.forEach(c => CASES[c.case] = c);
   f.case.innerHTML = cs.map(c => `<option value="${c.case}" ${c.case === "118" ? "selected" : ""}>IEEE ${c.case}-bus</option>`).join("");

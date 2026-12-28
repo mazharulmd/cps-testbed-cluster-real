@@ -13,5 +13,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install numpy scipy pyyaml pydantic pytest
+      - run: pip install numpy scipy pyyaml pydantic pytest fastapi httpx python-multipart
       - run: python -m pytest -q
