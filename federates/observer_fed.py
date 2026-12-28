@@ -80,12 +80,11 @@ def main(cfg_path):
         watched = {default_bus}
         try:
             watch = json.load(open(watch_path))
-            bus = int(watch.get("bus", default_bus))
-            watched |= {int(b) for b in watch.get("buses", [])[-20:] if int(b) in idx} | {bus}
+            watched |= {int(b) for b in watch.get("buses", [])[-20:] + [watch.get("bus", default_bus)] if int(b) in idx}
         except (OSError, ValueError, TypeError):
             pass
         if bus not in idx:
-            bus = default_bus
+            pass
         i = idx[bus]
         step = max(1, len(sets) // 600)     # keep the per-set series light
         gstep = max(1, len(truth) // 900)   # and the per-grid-step ones (dynamic: 30 per second)

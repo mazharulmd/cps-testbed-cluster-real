@@ -285,11 +285,11 @@ def read_csv(path):
         return list(csv.DictReader(fh))
 
 
-def run_dir(run_id):
+def run_dir(run_id, need="summary.json"):
     if not re.match(r"^[0-9]{8}_[0-9]{6}_[A-Za-z0-9_-]+$", run_id):
         raise HTTPException(400, "bad run id")
     d = os.path.join(RESULTS, run_id)
-    if not os.path.exists(os.path.join(d, "summary.json")):
+    if not os.path.exists(os.path.join(d, need)):       # a running experiment has a meta.json but no summary yet
         raise HTTPException(404, "run not found")
     return d
 
@@ -784,7 +784,7 @@ def run_timeline(run_id: str, _=Depends(auth)):
 @app.get("/api/runs/{run_id}/alarms")
 def run_alarms(run_id: str, _=Depends(auth)):
     """Operator alarms of a finished or running experiment, with their acknowledgements."""
-    d = run_dir(run_id)
+    d = run_dir(run_id, "meta.json")
     try:
         live = json.load(open(os.path.join(d, "live.json")))
     except (OSError, ValueError):
@@ -807,7 +807,7 @@ class AlarmIds(BaseModel):
 
 @app.post("/api/runs/{run_id}/alarms/ack")
 def acknowledge_alarms(run_id: str, body: AlarmIds, _=Depends(auth)):
-    return {"acknowledged": alarms.acknowledge(run_dir(run_id), body.ids, round(time.time(), 1))}
+    return {"acknowledged": alarms.acknowledge(run_dir(run_id, "meta.json"), body.ids, round(time.time(), 1))}
 
 
 # ------------------------------------------------------------------ grid drawing
@@ -833,6 +833,20 @@ def grid_drawing(grid_id: str, _=Depends(auth)):
     return _drawing(path, os.path.getmtime(path))
 
 
+def drawing_info(meta):
+    """What the grid diagram marks besides the voltages."""
+    a = meta["args"]
+    events = [timeline.parse(e) for e in [a.get("event")] + a.get("also_event", [])]
+    return {"grid": os.path.basename(a["grid"]) if a.get("grid") else f"ieee{a['case']}", "vmin": a["vmin"], "vmax": a["vmax"],
+            "pmus": [p["bus"] for p in meta["pmus"]], "attacks": timeline.attacks(meta),
+            "lines_out": [{"from": e["from"], "to": e["to"], "t": e["t"]} for e in events if e and e["type"] == "line_trip"]}
+
+
+@app.get("/api/runs/{run_id}/setup")
+def run_setup(run_id: str, _=Depends(auth)):
+    return drawing_info(json.load(open(os.path.join(run_dir(run_id, "meta.json"), "meta.json"))))
+
+
 @app.get("/api/runs/{run_id}/states")
 def run_states(run_id: str, _=Depends(auth)):
     """Every bus voltage, true and estimated, at up to 200 moments of a run, for the grid diagram."""
@@ -853,12 +867,7 @@ def run_states(run_id: str, _=Depends(auth)):
                      "est": [round(float(est[i][k]), 4) for k in cols],
                      "alarm": int(c.get("first_alarm") or 0),
                      "removed": [int(b) for b in (c.get("removed_pmus") or "").split()]})
-    events = [timeline.parse(e) for e in [a.get("event")] + a.get("also_event", [])]
-    return {"grid": a["case"] if a.get("grid") else f"ieee{a['case']}", "buses": [int(c[1:]) for c in cols],
-            "vmin": a["vmin"], "vmax": a["vmax"], "pmus": [p["bus"] for p in meta["pmus"]],
-            "attacks": timeline.attacks(meta),
-            "lines_out": [{"from": e["from"], "to": e["to"], "t": e["t"]} for e in events if e and e["type"] == "line_trip"],
-            "states": seen}
+    return dict(drawing_info(meta), buses=[int(c[1:]) for c in cols], states=seen)
 
 
 # ------------------------------------------------------------------ export
