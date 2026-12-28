@@ -40,6 +40,8 @@ RUNS = {
     "line": f"{DYN} --event line:16:17:3 --placement 2",
     "fault": f"{DYN} --event fault:16:0.1:3",
     "generator": f"{DYN} --event gen:32:3",
+    "low-inertia": f"{DYN} --event gen:32:3 --inertia 0.4",
+    "late-clearing": f"{DYN} --event fault:16:0.2:3",
     "replay": f"{QUIET} --attack replay --placement 2",
     "gps": f"{QUIET} --attack gps-spoof --target 49 --placement 2",
     "load": f"{QUIET} --attack load-alter --load-pct 40",
@@ -133,6 +135,13 @@ def test_dynamic_events(runs, name, f_low, f_high):
     folder, s = runs(name)
     assert f_low < s["dynamics"]["f_min_hz"] < f_high
     assert max(float(v) for r in rows(folder, "grid_truth.csv") for k, v in r.items() if k != "t") < 1.3
+
+
+def test_less_inertia_and_late_clearing(runs):
+    seen = {n: runs(n)[1]["dynamics"]["response"] for n in ("generator", "low-inertia", "fault", "late-clearing")}
+    assert 2 < seen["low-inertia"]["rocof"] / seen["generator"]["rocof"] < 3
+    assert seen["fault"]["in_step"] and not seen["late-clearing"]["in_step"]
+    assert runs("generator")[1]["dynamics"]["tuning"] is None
 
 
 def test_run_records_what_produced_it(runs):

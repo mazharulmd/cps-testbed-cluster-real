@@ -36,13 +36,15 @@ Docker instead: `docker build -f docker/Dockerfile -t cps-testbed-cluster .` the
 
 ## 2. Open the dashboard
 
-`http://localhost:1880/dashboard/experiments` on the server itself, or from your computer through
+`http://localhost:1880/dashboard/guide` on the server itself, or from your computer through
 `ssh -L 1880:localhost:1880 -L 8080:localhost:8080 user@server`; log in as `admin`. The testbed answers
 on the server only unless `CPS_LISTEN` is changed ([install.md](install.md)). The pages:
 
 | Page | Use it to |
 |---|---|
+| Guide | first steps for new users: what the testbed is, a sample dynamic experiment, what to look for |
 | Experiments | start an experiment from the form or a preset, upload scenario files and grids, watch the queue |
+| Builder | put an experiment together from blocks (drag and drop) and run it |
 | Live | follow the running experiment every second |
 | Inside | see what HELICS, GridPACK, NS-3 and the control center compute |
 | Results | open finished runs: summary, voltage at every bus at any moment, charts, commands |
@@ -55,8 +57,9 @@ documentation at `http://localhost:8080/docs`.
 
 ## 3. Run the first experiment
 
-**From the form:** Experiments → New experiment → pick a preset (for example *Attack detected
-(IEEE 118)*) → **Run experiment**.
+**From the form:** Experiments → New experiment → pick a ready-made scenario (for example
+*Short circuit*, a dynamic simulation) → **Run experiment**. Or press **Run the sample experiment** on
+the Guide page.
 
 **From a scenario file:** Experiments → Upload files → **Upload scenario** →
 [`scenarios/demo-ieee14.yaml`](../scenarios/demo-ieee14.yaml). It queues three 10-second IEEE 14

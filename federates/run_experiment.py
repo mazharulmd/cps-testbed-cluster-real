@@ -19,7 +19,7 @@ from cpslib.pmu import PmuLayout
 from cpslib.attack import plan_fdi
 from cpslib.estimation import sigma_from_polar_noise
 from cpslib.control import nearest_generators, default_ack_timeout, command_summary
-from cpslib import cluster, detectors, provenance, wan
+from cpslib import cluster, detectors, provenance, response, wan
 from cpslib.gridpack import PF_SERVER, DSF_SERVER
 
 CASES_DIR = os.environ.get("CPS_CASES", os.path.join(HERE, "..", "cases"))
@@ -111,7 +111,11 @@ def parse_args(argv=None):
                    help="grid federate step (s); default 0.5 (qss) or one PMU frame (dynamic)")
     a.add_argument("--realtime", action="store_true",
                    help="run at the speed of the clock (as fast as possible otherwise)")
-    a.add_argument("--dyn-step", type=float, default=0.005, help="largest integration step of the dynamic simulation (s)")
+    a.add_argument("--dyn-step", type=float, default=0.005, help="largest integration step of the dynamic simulation (s, 0.0005..0.01)")
+    a.add_argument("--inertia", type=float, default=1.0, help="dynamic: multiply every machine's inertia constant H (0.1..5)")
+    a.add_argument("--damping", type=float, default=0.0, help="dynamic: damping added to every machine (pu torque per pu speed, 0..50)")
+    a.add_argument("--avr-gain", type=float, default=1.0, help="dynamic: multiply every voltage regulator's gain (0.1..3)")
+    a.add_argument("--governors", default="on", choices=["on", "off"], help="dynamic: speed governors of the turbines")
     a.add_argument("--rate", type=float, default=30.0, help="PMU reporting rate (frames/s)")
     a.add_argument("--noise-mag", type=float, default=0.001,
                    help="PMU relative magnitude noise std-dev (0..0.05; default: 0.001)")
@@ -179,6 +183,9 @@ def parse_args(argv=None):
     for name in ("noise_mag", "noise_ang"):
         if not 0 <= getattr(args, name) <= 0.05:
             a.error(f"--{name.replace('_', '-')} must be finite and within 0..0.05")
+    for name, lo, hi in (("dyn_step", 0.0005, 0.01), ("inertia", 0.1, 5), ("damping", 0, 50), ("avr_gain", 0.1, 3)):
+        if not lo <= getattr(args, name) <= hi:
+            a.error(f"--{name.replace('_', '-')} must be within {lo}..{hi}")
     if args.se_sigma is not None and not (np.isfinite(args.se_sigma) and args.se_sigma > 0):
         a.error("--se-sigma must be finite and >0")
     for name in ("telemetry_s", "ack_timeout_s"):
@@ -474,6 +481,7 @@ def build_configs(args, run_dir, cl, port):
     ns3["telemetry_s"] = args.telemetry_s
     run = {"outdir": run_dir, "topology": topo_path, "grid_dir": case_dir(args), "case": args.case,
            "duration": args.duration, "mode": args.mode, "dyn_step": args.dyn_step, "grid_step": grid_step,
+           "machines": {"inertia": args.inertia, "damping": args.damping, "avr_gain": args.avr_gain, "governors": args.governors == "on"},
            "seed": args.seed, "rate": args.rate, "realtime": args.realtime, "solver": args.solver, "pmu_buses": pmu_buses,
            "load": {"amplitude": 0.02, "period": 20.0, "walk": 0.002}, "event": event,
            "se_sigma": se_sigma, "bdd_alpha": 0.01, "bdd": args.bdd == "on",
@@ -605,7 +613,7 @@ def analyze(run_dir, meta, codes, wall):
         fmin = min(dyn, key=lambda r: float(r["f_min_hz"])) if dyn else None
         fmax = max(dyn, key=lambda r: float(r["f_max_hz"])) if dyn else None
         s["dynamics"] = {
-            "machine_data": info.get("source"), "machines": info.get("machines"),
+            "machine_data": info.get("source"), "machines": info.get("machines"), "tuning": info.get("tuning"),
             "integration_step_ms": round(1000 * info["dt"], 4) if info.get("dt") else None,
             "f_min_hz": round(float(fmin["f_min_hz"]), 4) if fmin else None,
             "f_min_t": float(fmin["t"]) if fmin else None, "f_min_gen": fmin["f_min_gen"] if fmin else None,
@@ -614,6 +622,8 @@ def analyze(run_dir, meta, codes, wall):
             "angle_spread_initial_deg": round(float(dyn[0]["angle_spread_deg"]), 2) if dyn else None,
             "angle_spread_max_deg": round(max(float(r["angle_spread_deg"]) for r in dyn), 2) if dyn else None,
             "angle_spread_final_deg": round(float(dyn[-1]["angle_spread_deg"]), 2) if dyn else None}
+        found = response.from_files(run_dir, meta) if dyn else None
+        s["dynamics"]["response"] = found and found["measures"]
     s["gridpack"] = {"mpi_ranks": args.get("mpi_np"),
                      "solve_ms_mean": round(float(np.mean(gp)), 2) if gp else None,
                      "solve_ms_max": round(float(np.max(gp)), 2) if gp else None,

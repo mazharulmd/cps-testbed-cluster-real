@@ -6,6 +6,7 @@ import { timeline } from './timeline.js'
 import { gridView } from './grid.js'
 import { alarmPanel } from './alarms.js'
 import { studies } from './studies.js'
+import { responsePanel } from './dynamics.js'
 
 export function runCharts (s, sync, events, xrange) {
   const bands = s.attack_windows || (s.attack_window ? [s.attack_window] : [])
@@ -19,7 +20,7 @@ export function runCharts (s, sync, events, xrange) {
     // the size of an alarm hardly matters, so the axis ends at 5 times the threshold
     c.push(chart({ ...base, title: 'Checks over time', unit: 'score, alarm above 1', digits: 2, ymin: 0, limits: [{ y: 1, label: 'alarm' }], series: s.checks.map((d, i) => ({ name: d.title, color: colors[i], points: d.points.map((p) => [p[0], Math.min(p[1], 5)]) })) }))
   }
-  if (s.freq && s.freq.length) {
+  if (s.freq && s.freq.length && !s.dynamics) {      // with the machines' own curves these say nothing new
     c.push(chart({ ...base, title: 'Frequency', unit: 'Hz', digits: 3, limits: [{ y: s.f_nominal || 60 }], series: [{ name: 'centre of inertia', color: COLOR.true, points: s.freq.map((p) => [p[0], p[1]]) }, { name: 'lowest generator', color: COLOR.est, dash: true, points: s.freq.map((p) => [p[0], p[2]]) }, { name: 'highest generator', color: COLOR.c3, dash: true, points: s.freq.map((p) => [p[0], p[3]]) }] }))
     c.push(chart({ ...base, title: 'Rotor angle spread', unit: 'degrees', digits: 1, series: [{ name: 'spread', color: COLOR.true, points: s.angle_spread }] }))
   }
@@ -104,7 +105,8 @@ export function mount (root) {
     try {
       const p = '/api/runs/' + id
       const [r, tl] = await Promise.all([api(p), api(p + '/timeline')])
-      const [series, states] = await Promise.all([api(p + '/series'), api(p + '/states').catch(() => null)])
+      const [series, states, dyn] = await Promise.all([api(p + '/series'), api(p + '/states').catch(() => null), r.meta.args.mode === 'dynamic' ? api(p + '/dynamics').catch(() => null) : null])
+      series.dynamics = !!dyn
       const drawing = states ? await api('/api/grids/' + states.grid + '/drawing').catch(() => null) : null
       if (t !== token || !alive) return
       const events = tl.items; const xrange = [0, tl.duration]
@@ -115,7 +117,7 @@ export function mount (root) {
         bus = b; busBox.value = b
         if (view) view.pick(b)
         try {
-          const s = await api(p + '/series?bus=' + b)
+          const s = { ...await api(p + '/series?bus=' + b), dynamics: !!dyn }
           if (t !== token || bus !== b) return
           sync.members = new Set([...sync.members].filter((m) => m.keep))
           charts.replaceChildren(...runCharts(s, sync, events, xrange))
@@ -125,6 +127,7 @@ export function mount (root) {
       const strip = timeline(events, tl.duration, sync)
       sync.members.forEach((m) => { m.keep = true })
       charts.replaceChildren(...runCharts(series, sync, events, xrange))
+      const resp = responsePanel(); if (dyn) resp.show(dyn, { sync, events, xrange, bands: series.attack_windows || [] })
       if (states && drawing) {
         view = gridView(drawing, states, plot)
         const S = states.states; const prof = h('div'); const label = h('span', { class: 'cps-now' })
@@ -151,7 +154,7 @@ export function mount (root) {
       } else moment.append(empty('No bus states in this run'))
       const alarms = alarmPanel(); alarms.load(id)
       detail.replaceChildren(section(r.summary.name, actions(id, r), summary(r)),
-        section('What happened', strip), section('Alarms', alarms.el), section('Grid', moment),
+        section('What happened', strip), dyn ? section('Dynamic response', resp.el) : '', section('Alarms', alarms.el), section('Grid', moment),
         section('Charts', h('div', { class: 'cps-bar' }, h('label', null, 'Voltage of ', busBox), h('span', { class: 'sub' }, 'Drag to zoom all charts, double-click to go back. Arrow keys move the cursor.')), charts),
         section('Network', h('div', { class: 'cps-figs' },
           series.latency_hist ? chart({ title: 'PMU to PDC latency', unit: 'frames', xunit: 'ms', xname: 'latency (ms)', digits: 0, ymin: 0, series: [{ name: 'frames', color: COLOR.true, step: true, points: series.latency_hist }] }) : null,
@@ -199,7 +202,8 @@ export function mount (root) {
         figs.replaceChildren(
           chart({ sync, title: `True voltage at bus ${bus}`, unit: 'pu', limits, series: lines((s) => s.truth) }), chart({ sync, title: `Voltage at bus ${bus} as seen by the control center`, unit: 'pu', limits, series: lines((s) => s.estimate) }),
           chart({ sync, title: 'Highest true bus voltage', unit: 'pu', limits, series: lines((s) => s.truth_max) }), chart({ sync, title: 'Bad data test relative to its threshold', unit: 'J / threshold', digits: 2, limits: [{ y: 1, label: 'alarm' }], series: lines((s) => s.chi2.map((p) => [p[0], p[1] / p[2]])) }),
-          S.some((s) => s && s.freq) ? chart({ sync, title: 'Frequency (centre of inertia)', unit: 'Hz', digits: 3, series: lines((s) => (s.freq || []).map((p) => [p[0], p[1]])) }) : '')
+          S.some((s) => s && s.freq) ? chart({ sync, title: 'Frequency (centre of inertia)', unit: 'Hz', digits: 3, series: lines((s) => (s.freq || []).map((p) => [p[0], p[1]])) }) : '',
+          S.some((s) => s && s.angle_spread) ? chart({ sync, title: 'Rotor angle spread', unit: 'degrees', digits: 1, series: lines((s) => s.angle_spread) }) : '')
       }
       const val = { 'Outside the voltage limits (s)': (r) => r.summary.grid.true_violation_time_s, 'Commands applied': (r) => r.summary.grid.commands_applied, 'Time to detect (s)': (r) => r.summary.attack.type === 'none' ? 'no attack' : r.summary.attack.time_to_detect_s ?? 'not detected', 'Found by the checks over time (s)': (r) => { const v = Object.values(r.summary.checks || {}).map((c) => c.time_to_detect_s).filter((t) => t !== null); return r.summary.attack.type === 'none' ? 'no attack' : v.length ? Math.min(...v) : 'not detected' }, 'Frames with an alarm (%)': (r) => r.summary.attack.detection_rate_pct ?? '–', 'False alarms (%)': (r) => r.summary.control_center.false_alarm_rate_pct, 'Complete PMU sets (%)': (r) => r.summary.control_center.complete_sets_pct, 'Fully observable (%)': (r) => r.summary.control_center.observable_pct, 'Mean estimation error (pu)': (r) => r.summary.control_center.se_mean_abs_err_pu, 'Latency p95 (ms)': (r) => num(r.summary.network.latency_ms.p95, 1), 'Lowest frequency (Hz)': (r) => (r.summary.dynamics || {}).f_min_hz ?? '–' }
       const skip = new Set(['name', 'out', 'helics_port', 'hostfile', 'attack_plan']); const keys = [...new Set(R.flatMap((r) => Object.keys(r.meta.args)))].filter((k) => !skip.has(k))

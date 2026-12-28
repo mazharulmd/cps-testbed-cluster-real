@@ -35,7 +35,7 @@ os.makedirs(RESULTS, exist_ok=True)
 sys.path.insert(0, FED)
 from cpslib.network import Network  # noqa: E402
 from cpslib.placement import optimal_placement  # noqa: E402
-from cpslib import alarms, cluster, detectors, grids, layout, provenance, timeline  # noqa: E402
+from cpslib import alarms, cluster, detectors, dynamics, grids, layout, provenance, response, timeline  # noqa: E402
 from cpslib import profile as voltage_profile  # noqa: E402
 from pmu import registry as pmu_registry, sources as pmu_sources  # noqa: E402
 
@@ -120,6 +120,11 @@ class RunRequest(BaseModel):
     telemetry_s: float = Field(2.0, gt=0, allow_inf_nan=False)
     ack_timeout_s: Optional[float] = Field(None, gt=0, allow_inf_nan=False)
 
+    dyn_step: float = Field(0.005, ge=0.0005, le=0.01)          # dynamic: integration step (s)
+    inertia: float = Field(1, ge=0.1, le=5)                     # dynamic: factors on the machine data, see scenario.Dynamics
+    damping: float = Field(0, ge=0, le=50)
+    avr_gain: float = Field(1, ge=0.1, le=3)
+    governors: str = Field("on", pattern=r"^(on|off)$")
     qlim: bool = True
     realtime: bool = False      # run at the speed of the clock
 
@@ -414,8 +419,8 @@ def cases(_=Depends(auth)):
     return list(_case_cache.values())
 
 
-def queue_run(req: RunRequest, source=None, study=None):
-    """Validate a run against its grid and the cluster, then queue it."""
+def check_run(req):
+    """Refuse what this grid or cluster cannot run (422); fills in the number of ranks. Returns the grid's name."""
     if req.attack_end <= req.attack_start and req.attack != "none":
         raise HTTPException(422, "attack end must be after attack start")
     try:
@@ -452,6 +457,12 @@ def queue_run(req: RunRequest, source=None, study=None):
         req.mpi_np = min(int(CLUSTER["mpi"].get("default_np", 1)), slots)
     if req.solver == "gridpack" and req.mpi_np > slots:
         raise HTTPException(422, f"{req.mpi_np} MPI ranks requested; the cluster has {slots} MPI slots")
+    return label
+
+
+def queue_run(req: RunRequest, source=None, study=None):
+    """Validate a run against its grid and the cluster, then queue it."""
+    label = check_run(req)
     with lock:
         jid = secrets.token_hex(4)
         jobs[jid] = {"id": jid, "status": "queued", "request": req.model_dump(), "argv": req.argv(),
@@ -475,7 +486,8 @@ class Upload(BaseModel):
         return base64.b64decode(self.content) if self.encoding == "base64" else self.content.encode()
 
 
-def _scenarios_from(filename, data):
+def _requests_from(filename, data):
+    """(scenarios, run requests) of a scenario file, all of them checked."""
     try:
         items = scen.parse(data.decode("utf-8", errors="replace"))
     except ValueError as e:
@@ -489,16 +501,26 @@ def _scenarios_from(filename, data):
     # validate all before queueing any, so a bad entry does not leave half a batch queued
     for r in reqs:
         try:
-            grids.get_info(r.case)
-        except grids.GridError as e:
-            raise HTTPException(422, f"{filename} ({r.name}): {e}")
-    return [queue_run(r, source=filename) for r in reqs]
+            check_run(r)
+        except HTTPException as e:
+            raise HTTPException(422, f"{filename} ({r.name}): {e.detail}")
+    return items, reqs
+
+
+def _scenarios_from(filename, data):
+    return [queue_run(r, source=filename) for r in _requests_from(filename, data)[1]]
 
 
 @app.post("/api/scenarios")
 def upload_scenario(up: Upload, _=Depends(auth)):
     """Queue the experiment(s) in an uploaded scenario file (YAML or JSON)."""
     return _scenarios_from(up.filename, up.data())
+
+
+@app.post("/api/scenarios/check")
+def check_scenario(up: Upload, _=Depends(auth)):
+    """Check a scenario file without running it; returns its scenarios with the fields the file sets."""
+    return {"scenarios": [i.model_dump(exclude_unset=True, exclude_none=True) for i in _requests_from(up.filename, up.data())[0]]}
 
 
 @app.post("/api/scenarios/file")
@@ -531,6 +553,21 @@ def grid_info(grid_id: str, _=Depends(auth)):
         return dict(grids.get_info(grid_id), lines=grids.lines(grid_id))
     except grids.GridError as e:
         raise HTTPException(404, str(e))
+
+
+@app.get("/api/grids/{grid_id}/machines")
+def grid_machines(grid_id: str, _=Depends(auth)):
+    """Machine data a dynamic simulation of this grid uses."""
+    try:
+        d = grids.grid_dir(grid_id)
+    except grids.GridError as e:
+        raise HTTPException(404, str(e))
+    with open(os.path.join(d, "topology.json")) as fh:
+        topo = json.load(fh)
+    _, machines, info = dynamics.machine_data(topo, d)
+    power = {(b, i): g["pg"] for b, i, g in dynamics.gen_ids(topo)}
+    return dict(info, machines=[{"bus": b, "id": i, "mw": power[(b, i)], "mva": m["mbase"], "h": m["h"], "d": m["d"],
+                                 "models": m["models"], "typical": m["typical"]} for (b, i), m in machines.items()])
 
 
 @app.post("/api/grids")
@@ -869,6 +906,16 @@ def series(run_id: str, bus: Optional[int] = None, _=Depends(auth)):
         out["angle_spread"] = [[float(dyn[i]["t"]), float(dyn[i]["angle_spread_deg"])] for i in idx]
     return out
 
+
+@app.get("/api/runs/{run_id}/dynamics")
+def run_dynamics(run_id: str, _=Depends(auth)):
+    """Dynamic runs: speed, rotor angle and power of the generators, the buses that move most, and
+    whether the machines stay in step (see cpslib/response.py)."""
+    d = run_dir(run_id)
+    out = response.from_files(d, json.load(open(os.path.join(d, "meta.json"))))
+    if out is None:
+        raise HTTPException(404, "not a dynamic simulation")
+    return out
 
 
 @app.get("/api/runs/{run_id}/profile")

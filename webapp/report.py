@@ -75,6 +75,11 @@ def page(run_id, meta, summary, items, series, labels, origin):
         d = summary["dynamics"]
         result += [("Lowest / highest frequency", f"{num(d['f_min_hz'])} / {num(d['f_max_hz'])} Hz"),
                    ("Largest rotor angle spread", f"{num(d['angle_spread_max_deg'], 1)}°")]
+        r = d.get("response")
+        if r:
+            result += [("Generators", "all stay in step" if r["in_step"] else f"out of step from {num(r['lost_t'])} s"),
+                       ("Fastest change of frequency", f"{num(r['rocof'])} Hz/s"),
+                       ("Voltages within the limits for good", "never" if r["v_settled_t"] is None else f"from {num(r['v_settled_t'])} s")]
     charts = [chart(f"Voltage at bus {series['bus']}", "pu", [("true", "#1565c0", series["truth"]), ("estimated", "#e53935", series["estimate"])],
                     windows, [series["vmax"]]),
               chart("Highest bus voltage", "pu", [("true", "#1565c0", series["truth_max"]), ("estimated", "#e53935", series["est_max"])],

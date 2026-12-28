@@ -10,6 +10,11 @@
 
 ### Added
 
+- **Dynamic simulations** come first on the dashboard: ready-made scenarios for IEEE 39 and 118, and charts of rotor angles, speeds, power and voltage transients in *Live* and *Results*, with a statement whether the generators stay in step. New settings: integration step, inertia, damping, regulator gain, governors (`dynamics:` in scenario files; `--inertia`, `--damping`, `--avr-gain`, `--governors`). Studies can vary them and the fault clearing time. The defaults change nothing.
+- Dashboard page **Guide** for new users, with a sample dynamic experiment to start by one click. It is the first tab and the start page.
+- Dashboard page **Builder**: an experiment put together from blocks by drag and drop, checked while editing, saved in the browser or as a scenario file.
+- `POST /api/scenarios/check` checks a scenario file without running it.
+
 - Attacks: GPS time spoofing, random and intermittent dropout, sensor faults (bias, stuck, noise), falsified and dropped generator feedback, load altering, several events and attacks in one run; on a new shared network with regional routers and a backbone also flooding and man in the middle; false breaker status. Catalogue in `documentation/attacks.md`.
 - Checks over time that find what the chi-square test misses: implausible load changes, repeated data, false breaker status.
 - Dashboard: scenario cards with expected results, a form for all attacks, zoom and linked charts, time line, alarm list with acknowledgement, grid drawing, comparison, search, tags and notes, cancel, delete and repeat, ZIP, CSV and report, health and storage. Each browser tab has its own selection.

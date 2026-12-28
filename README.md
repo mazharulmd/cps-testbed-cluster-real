@@ -26,7 +26,7 @@ models and scenario files, follow running experiments live and study the results
 | **Observer** | Listens to the federation without slowing it and feeds the live view | `federates/observer_fed.py` |
 | **Orchestration** | Places the HELICS broker and federates on nodes, one port per experiment, MPI slot-aware queue | `federates/run_experiment.py`, `federates/cpslib/cluster.py`, `webapp/app.py` |
 | **PMU monitor** | Real-time view of simulated, software (IEEE C37.118) or recorded PMUs; monitoring only | `federates/pmu/` |
-| **Dashboard** | Node-RED pages *Experiments*, *Live*, *Inside*, *Results*, *PMU Monitor*, *Cluster*, and the original IEEE 14 console | `node-red/flows.json`, `node-red/public/ui/` |
+| **Dashboard** | Node-RED pages *Guide*, *Experiments*, *Builder*, *Live*, *Inside*, *Results*, *PMU Monitor*, *Cluster*, and the original IEEE 14 console | `node-red/flows.json`, `node-red/public/ui/` |
 
 ## Install
 
@@ -45,7 +45,7 @@ sudo ./install/install.sh
 This installs the software, creates the service user `cps`, writes the settings to
 `/etc/cps/cps.env` and starts two systemd services, `cps-api` (port 8080) and `cps-nodered`
 (port 1880). Set a login with `sudo cps-passwd` (user `admin`) and open
-`http://localhost:1880/dashboard/experiments`. By default the testbed answers on the server itself only;
+`http://localhost:1880/dashboard/guide` (new users start here). By default the testbed answers on the server itself only;
 from another computer use an SSH tunnel (`ssh -L 1880:localhost:1880 user@server`) or HTTPS
 ([documentation/install.md](documentation/install.md)).
 
@@ -144,7 +144,8 @@ API documentation at `/docs`) and from the command line (`sudo -u cps cps-run --
 - **Two grid modes:** quasi-steady state (a power flow every grid step) and **dynamic
   simulation** (GridPACK's full-Y dynamic simulation: GENROU/GENSAL/GENCLS machines, IEEET1,
   SEXS, ESST1A, EXDC1 exciters, TGOV1 and other governors). PMUs then see the electromechanical
-  transients, and the dashboard shows frequency and rotor angles. IEEE 39 uses its published
+  transients, and the dashboard shows rotor angles, speeds, power and voltage transients. Inertia,
+  damping, regulator gain, governors and step size can be changed per experiment. IEEE 39 uses its published
   machine data; other grids use typical data, or their own PSS/E `.dyr` file
   (`dynamics.dyr` in the grid directory).
 - **Optimal PMU placement** (integer linear program): minimum for full observability, or

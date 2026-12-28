@@ -82,7 +82,7 @@ export function chart (o) {
         const a = X(p[0]).toFixed(1); const b = Y(p[1]).toFixed(1)
         d += i === 0 ? `M${a} ${b}` : s.step ? `H${a}V${b}` : `L${a} ${b}`
       })
-      if (s.line !== false) plot.append(h('path', { d, fill: 'none', stroke: s.color, 'stroke-width': s.wide ? 5 : 2, opacity: s.wide ? 0.55 : null, 'stroke-linejoin': 'round', 'stroke-dasharray': s.dash ? '5 4' : null }))
+      if (s.line !== false) plot.append(h('path', { d, fill: 'none', stroke: s.muted ? '#b0bec5' : s.color, 'stroke-width': s.muted ? 1.2 : s.wide ? 5 : 2, opacity: s.wide ? 0.55 : null, 'stroke-linejoin': 'round', 'stroke-dasharray': s.dash ? '5 4' : null }))
       if (s.dots) for (const p of s.points) plot.append(h('circle', { cx: X(p[0]), cy: Y(p[1]), r: 4, fill: p[2] || s.color, stroke: '#fff' }))
     }
     g.append(plot)
@@ -109,7 +109,7 @@ export function chart (o) {
     if (!at) return
     const px = X(at[0])
     lineEl.setAttribute('x1', px); lineEl.setAttribute('x2', px); lineEl.setAttribute('visibility', 'visible')
-    tip.replaceChildren(h('div', { class: 'x' }, num(at[0], 3) + (xunit ? ' ' + xunit : '')), ...series.map((s) => {
+    tip.replaceChildren(h('div', { class: 'x' }, num(at[0], 3) + (xunit ? ' ' + xunit : '')), ...series.filter((s) => !s.muted).map((s) => {
       const p = nearest(s.points, at[0])
       return h('div', null, h('i', { style: `background:${s.color}` }), h('b', null, p ? num(p[1], digits) : '–'), ' ' + (s.name || o.unit || ''))
     }))
@@ -156,7 +156,8 @@ export function chart (o) {
   const el = h('figure', { class: 'cps-fig' + (o.wide ? ' wide' : '') },
     h('figcaption', null, h('span', null, o.title, o.unit ? h('small', null, ` (${o.unit})`) : null), button),
     all.length ? box : h('div', { class: 'cps-empty' }, 'No data'), tableBox,
-    h('div', { class: 'cps-legend' }, series.filter((s) => s.name && series.length > 1).map((s) => h('span', { class: 'cps-key' }, h('i', { style: `background:${s.color}` }), s.name)),
+    h('div', { class: 'cps-legend' }, series.filter((s) => s.name && !s.muted && series.length > 1).map((s) => h('span', { class: 'cps-key' }, h('i', { style: `background:${s.color}` }), s.name)),
+      series.some((s) => s.muted) ? h('span', { class: 'cps-key' }, h('i', { style: 'background:#b0bec5' }), 'others: ' + series.filter((s) => s.muted).map((s) => s.name).join(', ')) : null,
       (o.bands || []).length ? h('span', { class: 'cps-key' }, h('i', { class: 'band' }), 'attack') : null))
   box.append(tip)
   const member = { draw, mark }

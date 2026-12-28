@@ -17,7 +17,8 @@ per unit (pu), bus numbers are those of the grid file.
 | `grid.true_violation_time_s` | **violation time**: time during which any bus was really outside `vmin`–`vmax`, in steps of `grid_step` |
 | `grid.commands_applied` | commands that reached a generator and were applied, forged ones included |
 | `gridpack.solve_ms_mean` / `_max` | GridPACK's own time per step |
-| `dynamics.*` | dynamic mode: lowest and highest machine frequency, spread of the rotor angles |
+| `dynamics.*` | dynamic mode: lowest and highest machine frequency, spread of the rotor angles; `tuning`: changes to the machine data, empty = none |
+| `dynamics.response.*` | `in_step`: no machine more than 180° from the centre of inertia (`lost_t`: first time); `angle_max`; `f_low`, `f_end`: lowest and last system frequency; `rocof`: fastest change of the system frequency, over 0.1 s; `v_low`, `v_high`; `v_settled_t`: voltages within the limits from then on, empty = not at the end |
 | `control_center.complete_sets_pct` | sets with data of all PMUs |
 | `control_center.observable_pct` | sets from which every bus voltage could be computed |
 | `control_center.se_mean_abs_err_pu` | mean error of the estimated voltages outside attacks |
