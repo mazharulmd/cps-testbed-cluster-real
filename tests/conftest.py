@@ -92,7 +92,7 @@ def run_request_model():
     """
     import ast
     import re
-    from typing import List, Optional
+    from typing import List, Literal, Optional
 
     from pydantic import BaseModel, Field, model_validator
 
@@ -103,7 +103,7 @@ def run_request_model():
     tree = ast.parse(path.read_text())
     model = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "RunRequest")
     namespace = {"BaseModel": BaseModel, "Field": Field, "model_validator": model_validator,
-                 "Optional": Optional, "List": List, "re": re, "scen": scenario, "grids": grids}
+                 "Optional": Optional, "List": List, "Literal": Literal, "re": re, "scen": scenario, "grids": grids}
     pattern = next(n for n in tree.body if isinstance(n, ast.Assign) and n.targets[0].id == "EVENT")
     exec(compile(ast.Module(body=[pattern, model], type_ignores=[]), str(path), "exec"), namespace)
     return namespace["RunRequest"]

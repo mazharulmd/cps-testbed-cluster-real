@@ -27,6 +27,9 @@ class NetworkCfg(Strict):
     jitter_ms: float = Field(2, ge=0, le=500)
     loss: float = Field(0, ge=0, le=0.9)
     pdc_wait_ms: float = Field(20, ge=1, le=2000)
+    topology: Literal["private", "shared"] = "private"      # private links, or regional routers and one backbone
+    regions: int = Field(4, ge=1, le=50)                    # shared
+    backbone_mbps: float = Field(20, gt=0, le=10000)        # shared
 
 
 DYNAMIC_EVENTS = ("bus_fault", "line_trip", "gen_trip")
@@ -72,7 +75,10 @@ AttackType = Literal["none", "fdi-simple", "fdi-stealthy", "delay", "drop", "rep
                      "sensor-noise",
                      "fb-fake",
                      "fb-drop",
-                     "load-alter"]
+                     "load-alter",
+                     "dos-flood",
+                     "mitm",
+                     "status-fake"]
 
 
 class Attack(Strict):
@@ -85,6 +91,9 @@ class Attack(Strict):
     record_s: Optional[float] = Field(None, gt=0)
     ramp_s: float = Field(0, ge=0)
     vset: float = Field(1.12, ge=0.8, le=1.2)
+    flood_mbps: float = Field(50, gt=0, le=500)          # dos-flood
+    line: Optional[List[int]] = Field(None, min_length=2, max_length=2)      # status-fake
+    status: Literal["open", "closed"] = "open"                      # status-fake
     switch_s: float = Field(0, ge=0, le=60)                # load-alter: on for this long, off for this long
     load_buses: Optional[List[int]] = Field(None, min_length=1, max_length=5000)      # load-alter; null = every load
     load_pct: float = Field(30, ge=-90, le=500)               # load-alter
@@ -139,6 +148,13 @@ class Scenario(Strict):
     qlim: bool = True
 
     @model_validator(mode="after")
+    def _shared(self):
+        for a in [self.attack] + self.more_attacks:
+            if a.type in ("dos-flood", "mitm") and self.network.topology != "shared":
+                raise ValueError(f"attack '{a.type}' needs network topology: shared (it attacks links that several PMUs share)")
+        return self
+
+    @model_validator(mode="after")
     def _mode(self):
         for event in [self.event] + self.more_events:
             if self.mode == "qss" and event.type in DYNAMIC_EVENTS:
@@ -160,9 +176,13 @@ class Scenario(Strict):
             "placement": 1 if self.pmu.placement == "minimum" else 2,
             "latency": self.network.latency_ms, "latency_spread": self.network.latency_spread,
             "jitter": self.network.jitter_ms, "loss": self.network.loss, "pdc_wait": self.network.pdc_wait_ms,
+            "network": self.network.topology, "regions": self.network.regions, "backbone_mbps": self.network.backbone_mbps,
             "attack": self.attack.type, "target": self.attack.target, "fake": self.attack.fake,
             "attack_start": self.attack.start, "attack_end": self.attack.end, "attack_delay": self.attack.delay_ms,
             "record_s": self.attack.record_s, "ramp_s": self.attack.ramp_s, "attack_vset": self.attack.vset,
+            "flood_mbps": self.attack.flood_mbps,
+            "attack_line": self.attack.line,
+            "attack_status": self.attack.status,
             "load_switch": self.attack.switch_s,
             "load_buses": self.attack.load_buses,
             "load_pct": self.attack.load_pct,

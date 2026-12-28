@@ -19,7 +19,7 @@ from cpslib.pmu import PmuLayout
 from cpslib.attack import plan_fdi
 from cpslib.estimation import sigma_from_polar_noise
 from cpslib.control import nearest_generators, default_ack_timeout, command_summary
-from cpslib import cluster, provenance
+from cpslib import cluster, provenance, wan
 from cpslib.gridpack import PF_SERVER, DSF_SERVER
 
 CASES_DIR = os.environ.get("CPS_CASES", os.path.join(HERE, "..", "cases"))
@@ -40,7 +40,10 @@ ATTACK_FIELDS = {"type": "attack", "target": "target", "fake": "fake", "start": 
                  "noise": "sensor_noise",
                  "load_pct": "load_pct",
                  "load_buses": "load_buses",
-                 "switch_s": "load_switch"}
+                 "switch_s": "load_switch",
+                 "status": "attack_status",
+                 "line": "attack_line",
+                 "flood_mbps": "flood_mbps"}
 ATTACK_DEFAULTS = {"attack": "none", "target": None, "fake": None, "attack_start": 3.0, "attack_end": 8.0,
                    "attack_delay": 100.0, "record_s": None, "ramp_s": 0.0, "attack_vset": 1.12,
                    "attack_angle": 5.0,
@@ -53,7 +56,10 @@ ATTACK_DEFAULTS = {"attack": "none", "target": None, "fake": None, "attack_start
                    "sensor_noise": 0.01,
                    "load_pct": 30.0,
                    "load_buses": None,
-                   "load_switch": 0.0}
+                   "load_switch": 0.0,
+                   "attack_status": 'open',
+                   "attack_line": None,
+                   "flood_mbps": 50.0}
 ATTACKS = ["none", "fdi-simple", "fdi-stealthy", "drop", "delay", "replay", "cmd-drop", "cmd-delay", "cmd-inject",
            "coordinated",
            "gps-spoof",
@@ -62,7 +68,10 @@ ATTACKS = ["none", "fdi-simple", "fdi-stealthy", "drop", "delay", "replay", "cmd
            "sensor-noise",
            "fb-fake",
            "fb-drop",
-           "load-alter"]
+           "load-alter",
+           "dos-flood",
+           "mitm",
+           "status-fake"]
 
 # attacks on the measurements of chosen PMUs
 PMU_ATTACKS = ("drop", "delay", "replay", "gps-spoof",
@@ -118,6 +127,10 @@ def parse_args(argv=None):
     a.add_argument("--latency-spread", type=float, default=0.5, help="links vary by +/- this fraction")
     a.add_argument("--jitter", type=float, default=2.0, help="per-frame random delay (ms)")
     a.add_argument("--loss", type=float, default=0.0, help="packet loss rate per link, 0-1")
+    a.add_argument("--network", default="private", choices=["private", "shared"],
+                   help="private = one link per PMU and generator; shared = regional routers and one backbone link")
+    a.add_argument("--regions", type=int, default=4, help="shared network: number of regional routers")
+    a.add_argument("--backbone-mbps", type=float, default=20.0, help="shared network: rate of the link to the control center")
     a.add_argument("--pdc-wait", type=float, default=20.0, help="PDC wait window (ms)")
     a.add_argument("--attack", default="none", choices=ATTACKS)
     a.add_argument("--target", type=int, default=None,
@@ -140,6 +153,9 @@ def parse_args(argv=None):
     a.add_argument("--load-pct", type=float, default=30.0, help="load-alter: change of the attacked loads (percent)")
     a.add_argument("--load-buses", type=bus_list, default=None, metavar="BUS,BUS", help="load-alter: load buses (default: all)")
     a.add_argument("--load-switch", type=float, default=0.0, help="load-alter: switch on and off every so many seconds (0 = stay on)")
+    a.add_argument("--attack-status", choices=["open", "closed"], default="open", help="status-fake: the false state reported for the line")
+    a.add_argument("--attack-line", type=bus_list, default=None, metavar="BUS,BUS", help="status-fake: the two ends of the line (default: the most loaded one a PMU measures)")
+    a.add_argument("--flood-mbps", type=float, default=50.0, help="dos-flood: rate of the flood (Mbit/s)")
     a.add_argument("--bdd", default="on", choices=["on", "off"], help="chi-square bad data detection")
     a.add_argument("--control", default="on", choices=["on", "off"])
     a.add_argument("--telemetry-s", type=float, default=2.0, help="generator setpoint telemetry interval (s; default 2)")
@@ -223,6 +239,27 @@ def operating_point(net, events):
     return vset, pd, qd
 
 
+def false_status(layout, V, line, near=None):
+    """PMUs and channels whose breaker status bits must be changed to misreport one line."""
+    net = layout.net
+    if line is None:
+        currents = [(abs((layout.H[layout.row[(p, c)]] @ V)[0]), br) for p, pm in enumerate(layout.pmus)
+                    for c, (kind, br, _) in enumerate(pm["channels"])
+                    if kind == "I" and (near is None or near in (net.bus_ids[net.f[br]], net.bus_ids[net.t[br]]))]
+        if not currents:
+            raise ValueError(f"no PMU measures a line at bus {near}")
+        br = max(currents)[1]
+        line = [net.bus_ids[net.f[br]], net.bus_ids[net.t[br]]]
+    if any(b not in net.idx for b in line) or not (branches := layout.branches_between(*line)):
+        raise ValueError(f"there is no line {line[0]}-{line[1]}")
+    channels = {pm["bus"]: [c for c, (kind, br, _) in enumerate(pm["channels"]) if kind == "I" and br in branches]
+                for pm in layout.pmus}
+    channels = {b: c for b, c in channels.items() if c}
+    if not channels:
+        raise ValueError(f"no PMU measures line {line[0]}-{line[1]}, so nobody reports its breakers")
+    return {"targets": sorted(channels), "channels": channels, "line": list(line)}
+
+
 def build_attack(args, layout, V0, event):
     """Pure attack config/plan/target builder; no HELICS or run directory.
 
@@ -271,6 +308,29 @@ def build_attack(args, layout, V0, event):
                   "ref": plan["ref"], "v_fake": fake}
         if ramp_s:
             attack["ramp_s"] = ramp_s
+    elif args.attack in ("dos-flood", "mitm") and not getattr(layout, "region", None):
+        raise ValueError(f"attack '{args.attack}' needs --network shared (it attacks links that several PMUs share)")
+    elif args.attack == "dos-flood":
+        # a rogue host in the target's region fills the backbone link that all PMU frames use
+        attack = {"type": "dos-flood", "targets": [], "region": layout.region[target], "flood_mbps": args.flood_mbps}
+    elif args.attack == "mitm":
+        # a hidden device on the line of one region rewrites frames on the way: the stealthy
+        # change of the target voltage, but only in the PMUs whose frames pass there
+        fake = args.fake if args.fake is not None else round(abs(V_plan[net.idx[target]]) - 0.04, 3)
+        plan = plan_fdi(layout, V_plan, target, fake, mode="stealthy")
+        region = layout.region[target]
+        needed = plan["compromised_pmus"]
+        plan["deltas"] = {b: d for b, d in plan["deltas"].items() if layout.region[b] == region}
+        if not plan["deltas"]:
+            raise ValueError(f"no PMU that sees bus {target} is in its region; choose another target")
+        plan.update(mode="mitm", compromised_pmus=sorted(plan["deltas"]), out_of_reach=sorted(set(needed) - set(plan["deltas"])))
+        if plan["ref"] and plan["ref"]["bus"] not in plan["deltas"]:
+            plan["ref"] = None
+        attack = {"type": "mitm", "region": region, "targets": plan["compromised_pmus"], "deltas": plan["deltas"],
+                  "ref": plan["ref"], "v_fake": fake, "ramp_s": ramp_s}
+    elif args.attack == "status-fake":
+        attack = {"type": "status-fake", "status": args.attack_status,
+                  **false_status(layout, V_plan, args.attack_line, args.target)}
     elif args.attack in PMU_ATTACKS:
         # attack the PMUs that observe the target bus (its own and its neighbours')
         col = np.abs(layout.column(net.idx[target])) > 1e-9
@@ -347,6 +407,10 @@ def build_configs(args, run_dir, cl, port):
     rng = np.random.default_rng(args.seed)
     pmu_buses, _ = optimal_placement(net, args.placement)
     layout = PmuLayout(net, pmu_buses)
+    if args.network == "shared":
+        if args.regions < 1 or not args.backbone_mbps > 0:
+            raise ValueError("the shared network needs at least one region and a backbone rate above 0")
+        layout.region = wan.regions(net, args.regions)
     V0, _, _ = net.solve_pf(qlim=args.qlim)
     event = parse_event(args.event)
     more_events = [e for e in map(parse_event, args.also_event) if e["type"] != "none"]
@@ -370,6 +434,10 @@ def build_configs(args, run_dir, cl, port):
            "helics_core_init": cluster.core_init(cl, cl["placement"].get("ns3", cl["head"]), port)}
     if len(planned) > 1:
         ns3["more_attacks"] = [a for a, _, _ in planned[1:]]
+    if args.network == "shared":
+        ns3["shared"] = {"regions": max(layout.region.values()) + 1, "backbone_mbps": args.backbone_mbps, "queue_packets": 100}
+        for x in ns3["pmus"] + ns3["gens"]:
+            x["region"] = layout.region[x["bus"]]
     grid_step = args.grid_step if args.grid_step is not None else (1 / args.rate if args.mode == "dynamic" else 0.5)
     ack_timeout = args.ack_timeout_s if args.ack_timeout_s is not None else default_ack_timeout(
         max((g["delay_ms"] for g in ns3["gens"]), default=0), grid_step, args.rate)
@@ -403,7 +471,7 @@ def build_configs(args, run_dir, cl, port):
             "attacks": [{"type": k, "target_bus": tgt, "window_s": [a["start"], a["end"]],
                          "compromised_pmus": p["compromised_pmus"] if p else a.get("targets", []),
                          "generator_targets": a.get("gen_targets", []),
-                         **({"loads": a["loads"]} if "loads" in a else {})}
+                         **{x: a[x] for x in ("loads", "line", "status", "region") if x in a}}
                         for k, (a, p, tgt) in zip(kinds, planned) if k != "none"],
             "grid_name": grid_name(args, topo),
             "cluster": {"placement": {r: cl["placement"].get(r, cl["head"]) for r in ("broker", "grid", "ns3", "cc")},
@@ -572,6 +640,10 @@ def analyze(run_dir, meta, codes, wall):
     atk.update(forged_commands=ns3.get("cmds_forged", 0), commands_dropped=ns3.get("cmds_dropped", 0),
                commands_delayed=ns3.get("cmds_delayed", 0), replayed_frames=ns3.get("replayed", 0),
                feedback_falsified=ns3.get("feedback_falsified", 0), feedback_dropped=ns3.get("feedback_dropped", 0))
+    if args["attack"] in ("dos-flood", "mitm"):
+        atk["region"] = attack_cfg["region"]
+    if args["attack"] == "status-fake":
+        atk.update(line=attack_cfg["line"], status=attack_cfg["status"])
     if args["attack"] == "replay":
         atk.update(replay_scope="chosen_pmus" if args.get("attack_pmus") else "all_pmus" if args["target"] is None else "target_bus_observers",
                    record_s=attack_cfg["record_s"])

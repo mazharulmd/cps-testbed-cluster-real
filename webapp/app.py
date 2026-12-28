@@ -11,7 +11,7 @@ Environment:
 Start: uvicorn app:app --host 0.0.0.0 --port 8080   (from this directory)
 """
 import csv, functools, importlib.util, io, json, os, queue, re, secrets, shutil, signal, subprocess, sys, threading, time, zipfile
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 import base64
 import numpy as np
@@ -72,6 +72,9 @@ class RunRequest(BaseModel):
     jitter: float = Field(2, ge=0, le=500)
     loss: float = Field(0, ge=0, le=0.9)
     pdc_wait: float = Field(20, ge=1, le=2000)
+    network: Literal["private", "shared"] = "private"      # private links, or regional routers and one backbone
+    regions: int = Field(4, ge=1, le=50)                    # shared
+    backbone_mbps: float = Field(20, gt=0, le=10000)        # shared
     attack: scen.AttackType = "none"
     target: Optional[int] = Field(None, ge=1, le=99999)
     fake: Optional[float] = Field(None, ge=0.5, le=1.5)
@@ -81,6 +84,9 @@ class RunRequest(BaseModel):
     record_s: Optional[float] = Field(None, gt=0)
     ramp_s: float = Field(0, ge=0)
     attack_vset: float = Field(1.12, ge=0.8, le=1.2)
+    flood_mbps: float = Field(50, gt=0, le=500)          # dos-flood
+    attack_line: Optional[List[int]] = Field(None, min_length=2, max_length=2)      # status-fake
+    attack_status: Literal["open", "closed"] = "open"                      # status-fake
     load_switch: float = Field(0, ge=0, le=60)                # load-alter: on for this long, off for this long
     load_buses: Optional[List[int]] = Field(None, min_length=1, max_length=5000)      # load-alter; null = every load
     load_pct: float = Field(30, ge=-90, le=500)               # load-alter
@@ -114,6 +120,9 @@ class RunRequest(BaseModel):
         attack = scen.Attack(type=self.attack, target=self.target, fake=self.fake,
                             start=self.attack_start, end=self.attack_end, delay_ms=self.attack_delay,
                             record_s=self.record_s, ramp_s=self.ramp_s, vset=self.attack_vset,
+                            flood_mbps=self.flood_mbps,
+                            line=self.attack_line,
+                            status=self.attack_status,
                             switch_s=self.load_switch,
                             load_buses=self.load_buses,
                             load_pct=self.load_pct,
@@ -147,7 +156,7 @@ class RunRequest(BaseModel):
                     if attack.type != "none":
                         a += ["--also-attack", attack.model_dump_json(exclude_none=True)]
                 continue
-            if k in ("attack_pmus", "load_buses") and v:
+            if isinstance(v, list):
                 v = ",".join(map(str, v))
             if v is None or k == "case":
                 continue
