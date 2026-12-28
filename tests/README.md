@@ -3,9 +3,23 @@ pydantic (v2), and pytest available:
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python -B -m pytest -q
-# Supplied development environment:
-PYTHONDONTWRITEBYTECODE=1 ~/.boss-venv/bin/python -B -m pytest -q
 ```
+
+## End-to-end tests
+
+`tests/e2e` runs twelve short real co-simulations (GridPACK, HELICS, NS-3) in parallel and checks
+violation times, alarms, voltages and frequencies against expected ranges. It needs an installed
+testbed, takes about 15 s, writes only to a temporary folder and is skipped unless asked for:
+
+```sh
+CPS_E2E=1 python -m pytest tests/e2e
+```
+
+After changing `ns3-scratch` or `gridpack`, point `CPS_NS3_BIN`, `CPS_PF_SERVER` or
+`CPS_DSF_SERVER` at the new build, otherwise the installed programs are tested. GitHub does not
+run these tests: building GridPACK, HELICS and NS-3 takes about an hour.
+
+## Python tests
 
 No HELICS, GridPACK, MPI, or NS-3 is required. Optional pandapower cross-checks
 skip if it is absent. See `documentation/qlim.md` for reactive-limit validation. Seeded statistical
@@ -45,4 +59,4 @@ with an in-memory HELICS double and real IEEE 14 estimation/power flow. It check
 that unsafe estimates emit no command, timers run during PDC outages, delivered
 telemetry/forged acks affect subsequent commands, and retries cannot undo an AVR
 fault by applying a command twice. These tests require no HELICS installation.
-NS-3 compilation and real federation runs remain reviewer checks.
+NS-3 and real federation runs are covered by `tests/e2e`.
