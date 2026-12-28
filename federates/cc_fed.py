@@ -111,8 +111,10 @@ def main(cfg_path):
             meas = {}
             for bus, d in s["pmus"].items():
                 p = col[int(bus)]
+                closed = d.get("st")        # breaker status bits; absent while every breaker is closed
                 for c, (re, im) in enumerate(d["ph"]):
-                    meas[(p, c)] = complex(re, im)
+                    if closed is None or closed[c]:
+                        meas[(p, c)] = complex(re, im)
             t_est0, n_cmds0 = time.perf_counter(), len(cmds)
             if cfg["bdd"]:
                 r = se.estimate_with_bdd(meas)

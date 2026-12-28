@@ -247,7 +247,7 @@ struct Rec
 
 struct Buf
 {
-  std::map<size_t, std::pair<double, json>> data; // pmu index -> (arrival, phasors)
+  std::map<size_t, std::pair<double, json>> data; // pmu index -> (arrival, frame)
   bool released = false;
   bool scheduled = false;
 };
@@ -256,6 +256,7 @@ static double rate = 30, pdcWaitS = 0.02, procMs = 2, jitterMs = 2, noiseMag = 0
 static std::vector<Pmu> pmus;
 static std::map<uint32_t, size_t> byId;
 static std::vector<std::vector<cplx>> state;
+static std::vector<json> breakers;                   // status bits per PMU, null while all are closed
 static bool haveState = false;
 static std::map<uint64_t, Buf> bufs;
 static std::map<std::pair<uint64_t, uint32_t>, Rec> recs;
@@ -307,7 +308,10 @@ Release (uint64_t k)
   json pm = json::object ();
   for (auto &[i, v] : b.data)
     {
-      pm[std::to_string (pmus[i].bus)] = {{"arr", v.first}, {"ph", v.second}};
+      json &out = pm[std::to_string (pmus[i].bus)];
+      out = {{"arr", v.first}, {"ph", v.second["ph"]}};
+      if (v.second.contains ("st"))
+        out["st"] = v.second["st"];
       Rec &r = recs[{k, pmus[i].id}];
       r.arr = v.first;
       r.status = "delivered";
@@ -342,7 +346,7 @@ PdcReceive (Ptr<Socket> socket)
           stats[i].late++;
           continue;
         }
-      b.data[i] = {Simulator::Now ().GetSeconds (), f["ph"]};
+      b.data[i] = {Simulator::Now ().GetSeconds (), f};
       if (b.data.size () == pmus.size ())
         Release (k);
       else if (!b.scheduled)
@@ -426,6 +430,8 @@ Sample (uint64_t k)
       for (cplx &c : ph)
         arr.push_back ({c.real (), c.imag ()});
       json f = {{"id", p.id}, {"k", k}, {"ph", arr}};
+      if (!breakers[i].is_null ())
+        f["st"] = breakers[i];
       double delayMs = procMs + jitterMs * uni->GetValue () + extraMs;
       Simulator::Schedule (MilliSeconds (delayMs), &SendFrame, i, k, f.dump ());
     }
@@ -652,6 +658,7 @@ Run (const std::string &cfgPath)
       byId[p.id] = pmus.size ();
       pmus.push_back (p);
       state.push_back (std::vector<cplx> (p.nch, cplx (0, 0)));
+      breakers.push_back (nullptr);
     }
 
   Ptr<Socket> genRx = Socket::CreateSocket (cc.Get (0), UdpSocketFactory::GetTypeId ());
@@ -761,6 +768,9 @@ Run (const std::string &cfgPath)
                   for (size_t c = 0; c < it->size () && c < state[i].size (); ++c)
                     state[i][c] = cplx ((*it)[c][0], (*it)[c][1]);
                 }
+              json st = m.value ("breakers", json::object ());
+              for (size_t i = 0; i < pmus.size (); ++i)
+                breakers[i] = st.value (std::to_string (pmus[i].bus), json ());
               haveState = true;
             }
         }

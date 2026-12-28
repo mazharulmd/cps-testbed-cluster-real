@@ -48,10 +48,11 @@ class StateEstimator:
         Hh = H.conj().T.tocsr()
         G = (Hh @ sp.diags(W) @ H).tocsc()
         rhs = Hh @ (W * z)
-        # PMU observability is topological: every bus must be seen by a received PMU
+        # PMU observability is topological: every bus must be seen by a received channel
+        # (a branch whose breaker is open does not make its far end observable)
         seen = set()
-        for p in {k[0] for k in keys}:
-            seen |= self.L.sees[p]
+        for k in keys:
+            seen |= self.L.reaches[k]
         observable = len(rows) >= n and len(seen) == n
         V, lu = None, None
         if observable:

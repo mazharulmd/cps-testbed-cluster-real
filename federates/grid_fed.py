@@ -107,6 +107,7 @@ def main(cfg_path):
         f_nom = float(cfg.get("f_nominal", 60.0))
 
     applied_commands = AppliedCommands()
+    open_branches = set()       # branches out of service since the start
     k = 0
     last_commands = None
     while True:
@@ -150,6 +151,8 @@ def main(cfg_path):
             print(f"[GRID] t={t:.2f}s EVENT: AVR fault at gen {ev['bus']}, vset -> {ev['vset']}", flush=True)
         if dynamic and ev.get("type") in ("bus_fault", "line_trip", "gen_trip") and ev["t"] <= t and not ev.get("_done"):
             ev["_done"] = True     # applied inside GridPACK at its scheduled time; logged here
+            if ev["type"] == "line_trip":       # GridPACK opens every parallel circuit, as dsf_events
+                open_branches |= layout.branches_between(ev["from"], ev["to"])
             aw.writerow([ev["t"], ev.get("bus", ev.get("from", "")), "", "", "", f"event: {ev['type'].replace('_', ' ')}", ""])
             applied_now.append({"gen_bus": ev.get("bus", ev.get("from")), "reason": f"event: {ev['type'].replace('_', ' ')}"})
             print(f"[GRID] t={t:.2f}s EVENT: {ev['type']} {ev}", flush=True)
@@ -227,8 +230,11 @@ def main(cfg_path):
                      getattr(solver, "np", 1) if used.startswith("gridpack") else "",
                      f"{1000 * float(srv['t_solve']):.2f}" if used.startswith("gridpack") and "t_solve" in srv else "",
                      " ".join(f"{bus}:{side}" for bus, side in sorted(limited.items()))])
-        meas = {str(pm["bus"]): ph for pm, ph in zip(layout.pmus, layout.measure(V))}
-        h.helicsPublicationPublishString(pub, json.dumps({"t": t, "pmus": meas}))
+        meas = {str(pm["bus"]): ph for pm, ph in zip(layout.pmus, layout.measure(V, open_branches))}
+        frame = {"t": t, "pmus": meas}
+        if open_branches:       # breaker status bits, sent by the PMUs with their phasors
+            frame["breakers"] = {str(b): st for b, st in layout.breaker_status(open_branches).items()}
+        h.helicsPublicationPublishString(pub, json.dumps(frame))
         h.helicsPublicationPublishString(pub_status, json.dumps(status))
         # This is grid -> NS-3 input only. CC receives UDP-delivered packets,
         # never a direct subscription to the true state publication.
