@@ -166,8 +166,9 @@ def main(cfg_path):
                          "alarm": int(r["first_alarm"]), "complete": round(len(s["pmus"]) / max(s["expected"], 1), 4),
                          "removed": [layout.pmus[p]["bus"] for p in r["removed_pmus"]], "viol": len(viol),
                          "max_v": round(float(vm.max()), 5), "max_bus": net.bus_ids[int(vm.argmax())],
+                         "min_v": round(float(vm.min()), 5), "min_bus": net.bus_ids[int(vm.argmin())],
                          # for the Inside page: the size of the estimation and what it took
-                         "m": int(r["m"]), "pmus": len(s["pmus"]), "expected": s["expected"], "obs": int(r["first_observable"]), "J_final": round(float(r["J"]), 3),
+                         "m": int(r["m"]), "pmus": len(s["pmus"]), "expected": s["expected"], "obs": int(r["first_observable"]), "obs_final": int(r["observable"]), "J_final": round(float(r["J"]), 3),
                          "est_ms": round(est_ms, 2), "lag_ms": round(1000 * (t - s["t"]), 1), "cmds": len(cmds) - n_cmds0,
                          "hold_reason": hold_reason, "pseudo_measurements": r["pseudo_measurements"]})
             if s["t"] - last_est_t >= est_every - 1e-9:

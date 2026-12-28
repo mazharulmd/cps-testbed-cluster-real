@@ -14,7 +14,7 @@ import json, os, sys, time
 import helics as h
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from cpslib import timeline
+from cpslib import alarms, timeline
 from cpslib.inside import Inside
 
 
@@ -77,8 +77,11 @@ def main(cfg_path):
         if not done:
             inside.query(fed)
         bus = default_bus
+        watched = {default_bus}
         try:
-            bus = int(json.load(open(watch_path)).get("bus", default_bus))
+            watch = json.load(open(watch_path))
+            bus = int(watch.get("bus", default_bus))
+            watched |= {int(b) for b in watch.get("buses", [])[-20:] if int(b) in idx} | {bus}
         except (OSError, ValueError, TypeError):
             pass
         if bus not in idx:
@@ -95,6 +98,10 @@ def main(cfg_path):
             "mode": a.get("mode", "qss"),
             "truth": [[tt, v[i]] for tt, v in truth[::gstep]],
             "estimate": [[tt, v[i]] for tt, v in est[::gstep]],
+            # every user can look at another bus
+            "buses": {str(b): {"truth": [[tt, v[idx[b]]] for tt, v in truth[::gstep]],
+                               "estimate": [[tt, v[idx[b]]] for tt, v in est[::gstep]]} for b in watched if b in idx},
+            "operator_alarms": alarms.from_sets(sets, a["vmin"], a["vmax"]),
             "truth_max": max_true[::gstep],
             "freq": freq[::gstep], "angle_spread": spread[::gstep], "gens": gens_last,
             "est_max": [[s["t"], s["max_v"]] for s in sets[::step]],

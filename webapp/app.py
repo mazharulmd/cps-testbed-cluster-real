@@ -10,13 +10,13 @@ Environment:
 
 Start: uvicorn app:app --host 0.0.0.0 --port 8080   (from this directory)
 """
-import csv, importlib.util, json, os, queue, re, secrets, subprocess, sys, threading, time
+import csv, functools, importlib.util, io, json, os, queue, re, secrets, shutil, signal, subprocess, sys, threading, time, zipfile
 from typing import List, Optional
 
 import base64
 import numpy as np
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field, model_validator
 
@@ -31,7 +31,7 @@ os.makedirs(RESULTS, exist_ok=True)
 sys.path.insert(0, FED)
 from cpslib.network import Network  # noqa: E402
 from cpslib.placement import optimal_placement  # noqa: E402
-from cpslib import cluster, grids, timeline  # noqa: E402
+from cpslib import alarms, cluster, grids, layout, timeline  # noqa: E402
 from cpslib import profile as voltage_profile  # noqa: E402
 
 # install/configure.py writes the cluster layout; the dashboard's cluster settings go through it
@@ -189,7 +189,9 @@ def worker(slot):
             jid = job_queue.get(timeout=1)
         except queue.Empty:
             continue
-        job = jobs[jid]
+        job = jobs.get(jid)
+        if job is None or job["status"] != "queued":        # cancelled while it waited
+            continue
         need = ranks_of(job)
         with slot_cv:
             while slots["used"] + need > slots["total"]:
@@ -198,7 +200,8 @@ def worker(slot):
             slots["used"] += need
             job.pop("waiting", None)
         try:
-            run_job(job, jid, slot, port)
+            if job["status"] == "queued":
+                run_job(job, jid, slot, port)
         finally:
             with slot_cv:
                 slots["used"] -= need
@@ -212,15 +215,53 @@ def run_job(job, jid, slot, port):
         p = subprocess.Popen([sys.executable, os.path.join(FED, "run_experiment.py")] + job["argv"] +
                              ["--helics-port", str(port), "--out", RESULTS],
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                             text=True, cwd=FED)
+                             text=True, cwd=FED, start_new_session=True)
+        processes[jid] = p
+        if job.get("cancel"):
+            stop_process(jid)
         for line in p.stdout:
             log.write(line); log.flush()
             m = re.match(r"\[RUN\] (\S+):", line)
             if m:
                 job["run_id"] = m.group(1)
         code = p.wait()
+    processes.pop(jid, None)
+    if job.get("run_id"):
+        d = os.path.join(RESULTS, job["run_id"])
+        if os.path.isdir(d):
+            with open(os.path.join(d, "request.json"), "w") as fh:
+                json.dump(job["request"], fh, indent=1)
     ok = code == 0 and job.get("run_id") and os.path.exists(os.path.join(RESULTS, job["run_id"], "summary.json"))
-    job.update(status="done" if ok else "failed", finished=time.time(), log=log_path)
+    job.update(status="done" if ok else "cancelled" if job.get("cancel") else "failed", finished=time.time(), log=log_path)
+
+
+processes = {}      # job id -> the running experiment (its own process group)
+
+
+def stop_process(jid):
+    """Stop an experiment with everything it started: first politely (MPI cleans up), then hard."""
+    p = processes.get(jid)
+    if p is None:
+        return
+
+    def send(sig):
+        try:
+            os.killpg(p.pid, sig)
+        except ProcessLookupError:
+            pass
+
+    def end():
+        try:
+            p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        send(signal.SIGKILL)
+        run_id = jobs[jid].get("run_id")
+        if run_id:
+            for host in {n["host"] for n in CLUSTER["nodes"]}:
+                cluster.kill_remote(host, os.path.join(RESULTS, run_id))
+    send(signal.SIGTERM)
+    threading.Thread(target=end, daemon=True).start()
 
 
 _workers = []
@@ -511,6 +552,86 @@ def list_jobs(_=Depends(auth)):
     return out
 
 
+@app.post("/api/jobs/{jid}/cancel")
+def cancel_job(jid: str, _=Depends(auth)):
+    """Take an experiment out of the queue, or stop it while it runs."""
+    job = jobs.get(jid)
+    if job is None:
+        raise HTTPException(404, "no such experiment in the queue")
+    if job["status"] == "queued":
+        job.update(status="cancelled", cancel=True, finished=time.time())
+        with slot_cv:
+            slot_cv.notify_all()
+    elif job["status"] == "running":
+        job["cancel"] = True
+        stop_process(jid)
+    else:
+        raise HTTPException(409, f"the experiment is already {job['status']}")
+    return {"id": jid, "status": job["status"]}
+
+
+def running_runs():
+    return {j.get("run_id") for j in jobs.values() if j["status"] == "running"}
+
+
+@app.delete("/api/runs/{run_id}")
+def delete_run(run_id: str, _=Depends(auth)):
+    """Delete a finished run and all its files. This cannot be undone."""
+    d = run_dir(run_id)
+    if run_id in running_runs():
+        raise HTTPException(409, "the experiment is still running; cancel it first")
+    shutil.rmtree(d)
+    return {"deleted": run_id}
+
+
+@app.post("/api/runs/{run_id}/rerun")
+def rerun(run_id: str, _=Depends(auth)):
+    """Queue the same experiment again, with the same seed."""
+    d = run_dir(run_id)
+    path = os.path.join(d, "request.json")
+    if os.path.exists(path):
+        fields = json.load(open(path))
+    else:       # started on the command line
+        a = json.load(open(os.path.join(d, "meta.json")))["args"]
+        fields = {k: v for k, v in a.items() if k in RunRequest.model_fields and k != "also_attack"}
+        fields["case"] = a["case"] if a.get("grid") else f"ieee{a['case']}"
+        if a.get("also_attack"):
+            raise HTTPException(422, "a run with several attacks started on the command line cannot be repeated here")
+    try:
+        req = RunRequest(**fields)
+    except ValueError as e:
+        raise HTTPException(422, f"the options of this run are no longer valid: {e}")
+    return queue_run(req, source=f"re-run of {run_id}")
+
+
+class Labels(BaseModel):
+    tags: List[str] = Field(default_factory=list, max_length=12)
+    note: str = Field("", max_length=2000)
+
+    @model_validator(mode="after")
+    def _tags(self):
+        self.tags = sorted({t.strip() for t in self.tags if t.strip()})
+        if any(len(t) > 30 for t in self.tags):
+            raise ValueError("a tag may have up to 30 characters")
+        return self
+
+
+def labels_of(d):
+    try:
+        return json.load(open(os.path.join(d, "labels.json")))
+    except (OSError, ValueError):
+        return {"tags": [], "note": ""}
+
+
+@app.put("/api/runs/{run_id}/labels")
+def set_labels(run_id: str, labels: Labels, _=Depends(auth)):
+    d = run_dir(run_id)
+    with open(os.path.join(d, "labels.json.tmp"), "w") as fh:
+        json.dump(labels.model_dump(), fh)
+    os.replace(os.path.join(d, "labels.json.tmp"), os.path.join(d, "labels.json"))
+    return labels
+
+
 @app.get("/api/runs")
 def list_runs(_=Depends(auth)):
     runs = []
@@ -529,7 +650,7 @@ def list_runs(_=Depends(auth)):
                      "latency": a["latency"], "bdd": a["bdd"], "control": a["control"], "placement": a["placement"],
                      "event": timeline.event_label(a), "violation_s": s["grid"]["true_violation_time_s"],
                      "detection": s["attack"].get("detection_rate_pct"),
-                     "delivery": s["network"]["delivery_ratio"]})
+                     "delivery": s["network"]["delivery_ratio"], **labels_of(os.path.join(RESULTS, d))})
     return runs
 
 
@@ -557,14 +678,23 @@ def live(run: Optional[str] = None, bus: Optional[int] = None, _=Depends(auth)):
     d = os.path.join(RESULTS, pick)
     if bus is not None:
         # the observer reads this file and switches the per-bus series (it keeps the whole history)
-        tmp = os.path.join(d, ".watch.tmp")
-        with open(tmp, "w") as fh:
-            json.dump({"bus": bus}, fh)
-        os.replace(tmp, os.path.join(d, "watch.json"))
+        with lock:
+            path = os.path.join(d, "watch.json")
+            try:
+                watched = json.load(open(path)).get("buses", [])
+            except (OSError, ValueError):
+                watched = []
+            if not watched or watched[-1] != bus:
+                with open(path + ".tmp", "w") as fh:
+                    json.dump({"bus": bus, "buses": [b for b in watched if b != bus][-19:] + [bus]}, fh)
+                os.replace(path + ".tmp", path)
     try:
         state = json.load(open(os.path.join(d, "live.json")))
     except (OSError, ValueError):
         state = {"run_id": pick, "starting": True}
+    mine = state.pop("buses", {})
+    if bus is not None and str(bus) in mine:        # several users may watch different buses
+        state.update(bus=bus, **mine[str(bus)])
     if state.get("done") and bus is not None and bus != state.get("bus") and \
             os.path.exists(os.path.join(d, "summary.json")):
         # the observer has finished; take the other bus from the saved results
@@ -638,3 +768,146 @@ def profile(run_id: str, t: Optional[float] = None, _=Depends(auth)):
         return voltage_profile.at(run_dir(run_id), t)
     except LookupError as e:
         raise HTTPException(404, str(e))
+
+
+# ------------------------------------------------------------------ what happened in a run
+@app.get("/api/runs/{run_id}/timeline")
+def run_timeline(run_id: str, _=Depends(auth)):
+    """Events, attacks, first alarms, commands and recovery in order (see cpslib/timeline.py)."""
+    d = run_dir(run_id)
+    meta = json.load(open(os.path.join(d, "meta.json")))
+    rows = {n: read_csv(os.path.join(d, n + ".csv")) for n in ("commands_applied", "cc_log", "grid_truth", "cc_commands")}
+    return {"duration": meta["args"]["duration"],
+            "items": timeline.build(meta, rows["commands_applied"], rows["cc_log"], rows["grid_truth"], rows["cc_commands"])}
+
+
+@app.get("/api/runs/{run_id}/alarms")
+def run_alarms(run_id: str, _=Depends(auth)):
+    """Operator alarms of a finished or running experiment, with their acknowledgements."""
+    d = run_dir(run_id)
+    try:
+        live = json.load(open(os.path.join(d, "live.json")))
+    except (OSError, ValueError):
+        live = {}
+    if os.path.exists(os.path.join(d, "summary.json")):
+        a = json.load(open(os.path.join(d, "meta.json")))["args"]
+        items = alarms.from_sets(alarms.sets_from_log(read_csv(os.path.join(d, "cc_log.csv"))), a["vmin"], a["vmax"])
+        items += alarms.unacknowledged_commands(read_csv(os.path.join(d, "cc_commands.csv")))
+        running = False
+    else:
+        items, running = live.get("operator_alarms", []), run_id in running_runs()
+    known = alarms.acks(d)
+    return {"run_id": run_id, "running": running, "t": live.get("t"),
+            "alarms": [dict(x, acknowledged=known.get(x["id"])) for x in items]}
+
+
+class AlarmIds(BaseModel):
+    ids: List[str] = Field(..., min_length=1, max_length=500)
+
+
+@app.post("/api/runs/{run_id}/alarms/ack")
+def acknowledge_alarms(run_id: str, body: AlarmIds, _=Depends(auth)):
+    return {"acknowledged": alarms.acknowledge(run_dir(run_id), body.ids, round(time.time(), 1))}
+
+
+# ------------------------------------------------------------------ grid drawing
+@functools.lru_cache(maxsize=32)
+def _drawing(path, mtime):
+    topo = json.load(open(path))
+    idx = {b["id"]: i for i, b in enumerate(topo["buses"])}
+    lines = sorted({tuple(sorted((r["from"], r["to"]))) for r in topo["branches"] if r.get("status", 1)})
+    xy = layout.bus_positions(len(idx), [(idx[a], idx[b]) for a, b in lines])
+    gens = {g["bus"] for g in topo["gens"] if g["status"]}
+    return {"buses": [{"id": b["id"], "x": round(float(x), 4), "y": round(float(y), 4), "gen": b["id"] in gens,
+                       "load_mw": b["pd"]} for b, (x, y) in zip(topo["buses"], xy)],
+            "lines": [list(l) for l in lines]}
+
+
+@app.get("/api/grids/{grid_id}/drawing")
+def grid_drawing(grid_id: str, _=Depends(auth)):
+    """Coordinates for drawing a grid (the grid files have none; see cpslib/layout.py)."""
+    try:
+        path = os.path.join(grids.grid_dir(grid_id), "topology.json")
+    except grids.GridError as e:
+        raise HTTPException(404, str(e))
+    return _drawing(path, os.path.getmtime(path))
+
+
+@app.get("/api/runs/{run_id}/states")
+def run_states(run_id: str, _=Depends(auth)):
+    """Every bus voltage, true and estimated, at up to 200 moments of a run, for the grid diagram."""
+    d = run_dir(run_id)
+    meta = json.load(open(os.path.join(d, "meta.json")))
+    a = meta["args"]
+    truth, est, cc = (read_csv(os.path.join(d, n)) for n in ("grid_truth.csv", "cc_estimates.csv", "cc_log.csv"))
+    if not truth or not est:
+        raise HTTPException(404, "no voltages in this run")
+    cols = [c for c in truth[0] if c != "t"]
+    tt = np.array([float(r["t"]) for r in truth])
+    keep = thin(len(est), 200)
+    seen = []
+    for i in keep:
+        j = max(int(np.searchsorted(tt, float(est[i]["t"]) - 1e-4)) - 1, 0)     # the grid state the PMUs sampled
+        c = cc[i] if len(cc) == len(est) else {}
+        seen.append({"t": float(est[i]["t"]), "true": [round(float(truth[j][k]), 4) for k in cols],
+                     "est": [round(float(est[i][k]), 4) for k in cols],
+                     "alarm": int(c.get("first_alarm") or 0),
+                     "removed": [int(b) for b in (c.get("removed_pmus") or "").split()]})
+    events = [timeline.parse(e) for e in [a.get("event")] + a.get("also_event", [])]
+    return {"grid": a["case"] if a.get("grid") else f"ieee{a['case']}", "buses": [int(c[1:]) for c in cols],
+            "vmin": a["vmin"], "vmax": a["vmax"], "pmus": [p["bus"] for p in meta["pmus"]],
+            "attacks": timeline.attacks(meta),
+            "lines_out": [{"from": e["from"], "to": e["to"], "t": e["t"]} for e in events if e and e["type"] == "line_trip"],
+            "states": seen}
+
+
+# ------------------------------------------------------------------ export
+EXPORT = ("summary.json", "meta.json", "provenance.json", "request.json", "labels.json", "alarm_acks.json", "dynamics.json",
+          "ns3_config.json", "ns3_summary.json")
+
+
+@app.get("/api/runs/{run_id}/files")
+def run_files(run_id: str, _=Depends(auth)):
+    d = run_dir(run_id)
+    return [{"name": f, "bytes": os.path.getsize(os.path.join(d, f))} for f in sorted(os.listdir(d))
+            if f.endswith(".csv") or f in EXPORT]
+
+
+@app.get("/api/runs/{run_id}/files/{name}")
+def run_file(run_id: str, name: str, _=Depends(auth)):
+    d = run_dir(run_id)
+    if name not in {f["name"] for f in run_files(run_id)}:
+        raise HTTPException(404, "no such file")
+    return FileResponse(os.path.join(d, name), filename=f"{run_id}_{name}",
+                        media_type="text/csv" if name.endswith(".csv") else "application/json")
+
+
+@app.get("/api/runs/{run_id}/export.zip")
+def run_zip(run_id: str, _=Depends(auth)):
+    """All result tables of a run and what is needed to repeat it. Logs and local paths stay out."""
+    d = run_dir(run_id)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in run_files(run_id):
+            if f["name"] == "ns3_config.json" or f["name"] == "meta.json":
+                data = json.load(open(os.path.join(d, f["name"])))
+                data.pop("outdir", None)
+                data.pop("helics_core_init", None)
+                data.get("args", {}).pop("out", None)
+                if data.get("args", {}).get("grid"):
+                    data["args"]["grid"] = os.path.basename(data["args"]["grid"])
+                z.writestr(f"{run_id}/{f['name']}", json.dumps(data, indent=1))
+            else:
+                z.write(os.path.join(d, f["name"]), f"{run_id}/{f['name']}")
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{run_id}.zip"'})
+
+
+@app.get("/api/runs/{run_id}/report", response_class=HTMLResponse)
+def run_report(run_id: str, _=Depends(auth)):
+    """One printable page: set-up, results, timeline and charts (print it or save it as PDF)."""
+    import report
+    d = run_dir(run_id)
+    return report.page(run_id, json.load(open(os.path.join(d, "meta.json"))), json.load(open(os.path.join(d, "summary.json"))),
+                       run_timeline(run_id)["items"], series(run_id), labels_of(d),
+                       json.load(open(os.path.join(d, "provenance.json"))) if os.path.exists(os.path.join(d, "provenance.json")) else None)

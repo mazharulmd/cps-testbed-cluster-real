@@ -1,0 +1,100 @@
+"""Experiment API on a made-up run folder; no simulation is started. Needs fastapi and httpx."""
+import importlib
+import io
+import json
+import sys
+import zipfile
+
+import pytest
+
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+from fastapi.testclient import TestClient
+
+RUN = "20260101_000000_demo"
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch, repo_root):
+    runs = tmp_path / "runs"
+    d = runs / RUN
+    d.mkdir(parents=True)
+    for name, value in (("CPS_RESULTS", runs), ("CPS_GRIDS", tmp_path / "grids"), ("CPS_SHARED", tmp_path)):
+        monkeypatch.setenv(name, str(value))
+    monkeypatch.delenv("CPS_WEB_PASSWORD", raising=False)
+    monkeypatch.delenv("CPS_CLUSTER_CONFIG", raising=False)
+    sys.modules.pop("app", None)
+    app = importlib.import_module("app")
+    monkeypatch.setattr(app, "run_job", lambda *a: None)
+    args = {"name": "demo", "case": "14", "grid": None, "duration": 2, "mode": "qss", "rate": 1, "loss": 0, "latency": 10, "bdd": "on",
+            "control": "on", "placement": 1, "pdc_wait": 20, "seed": 1, "vmin": 0.94, "vmax": 1.08, "event": "avr:2:1.12:1",
+            "attack": "none", "attack_start": 3, "attack_end": 8, "grid_step": 1, "out": "/home/someone/runs"}
+    write = lambda n, x: (d / n).write_text(x if isinstance(x, str) else json.dumps(x))
+    write("meta.json", {"args": args, "target_bus": 2, "pmus": [{"bus": 2}], "attacks": []})
+    write("summary.json", {"name": "demo", "case": "IEEE 14-bus", "attack": {"type": "none"},
+                           "grid": {"true_violation_time_s": 1, "commands_applied": 0},
+                           "control_center": {"complete_sets_pct": 100, "observable_pct": 100, "false_alarm_rate_pct": 0,
+                                              "se_mean_abs_err_pu": 1e-4, "sets_with_true_violation_not_seen": 0},
+                           "network": {"delivery_ratio": 1}})
+    write("grid_truth.csv", "t,v1,v2\n0,1,1\n1,1,1.12\n2,1,1.05\n")
+    write("cc_estimates.csv", "t,v1,v2\n1,1,1\n2,1,1.12\n")
+    write("cc_log.csv", "t,pmus_received,pmus_expected,observable,J,threshold,first_J,first_threshold,first_alarm,removed_pmus,"
+                        "max_v_est,max_v_bus,min_v_est,min_v_bus\n1,1,1,1,1,9,1,9,0,,1.0,1,1.0,1\n2,1,1,1,1,9,1,9,0,,1.12,2,1.0,1\n")
+    write("commands_applied.csv", "t_applied,gen_bus,vset,issued_t,delivered_t,reason,id\n1,2,1.12,,,event: AVR setpoint fault,\n")
+    write("frames.csv", "k,bus,latency_ms,status,attacked\n1,2,10,delivered,0\n")
+    write("grid_steps.csv", "t,solver,solve_ms,gridpack_solve_ms\n1,builtin,1,\n")
+    write("grid.log", "a log")
+    yield TestClient(app.app), app, d
+    sys.modules.pop("app", None)
+
+
+def test_views_of_a_run(api):
+    client, _, _ = api
+    get = lambda p: client.get(f"/api/runs/{RUN}/{p}").json()
+    assert [i["kind"] for i in get("timeline")["items"]] == ["event", "violation", "recovery"]
+    assert [(a["kind"], a["severity"]) for a in get("alarms")["alarms"]] == [("overvoltage", "critical")]
+    states = get("states")
+    assert states["states"][1]["true"] == [1, 1.12] and states["grid"] == "ieee14"
+    drawing = client.get("/api/grids/ieee14/drawing").json()
+    assert len(drawing["buses"]) == 14 and len(drawing["lines"]) == 20
+    page = client.get(f"/api/runs/{RUN}/report")
+    assert page.status_code == 200 and "AVR setpoint fault" in page.text and "<script" not in page.text
+
+
+def test_acknowledging_an_alarm(api):
+    client, _, _ = api
+    ident = client.get(f"/api/runs/{RUN}/alarms").json()["alarms"][0]["id"]
+    assert client.post(f"/api/runs/{RUN}/alarms/ack", json={"ids": [ident]}).status_code == 200
+    assert client.get(f"/api/runs/{RUN}/alarms").json()["alarms"][0]["acknowledged"]
+
+
+def test_export_has_the_data_but_no_local_paths(api):
+    client, _, _ = api
+    z = zipfile.ZipFile(io.BytesIO(client.get(f"/api/runs/{RUN}/export.zip").content))
+    names = {n.split("/")[1] for n in z.namelist()}
+    assert {"summary.json", "meta.json", "grid_truth.csv"} <= names and "grid.log" not in names
+    assert not any(b"/home/" in z.read(n) for n in z.namelist())
+    assert client.get(f"/api/runs/{RUN}/files/grid_truth.csv").text.startswith("t,v1")
+    assert client.get(f"/api/runs/{RUN}/files/grid.log").status_code == 404
+    assert client.get(f"/api/runs/{RUN}/files/..%2F..%2Fx").status_code == 404
+
+
+def test_labels_rerun_and_delete(api):
+    client, app, d = api
+    assert client.put(f"/api/runs/{RUN}/labels", json={"tags": ["paper", " paper ", "a"], "note": "x"}).json()["tags"] == ["a", "paper"]
+    assert client.get("/api/runs").json()[0]["tags"] == ["a", "paper"]
+    job = client.post(f"/api/runs/{RUN}/rerun").json()
+    assert job["request"]["case"] == "ieee14" and job["request"]["event"] == "avr:2:1.12:1"
+    app.jobs["x"] = {"id": "x", "status": "running", "run_id": RUN}
+    assert client.delete(f"/api/runs/{RUN}").status_code == 409 and d.exists()
+    app.jobs["x"]["status"] = "done"
+    assert client.delete(f"/api/runs/{RUN}").status_code == 200 and not d.exists()
+    assert client.delete("/api/runs/..").status_code in (400, 404, 405)
+
+
+def test_cancel_a_queued_experiment(api):
+    client, app, _ = api
+    app.jobs["q"] = {"id": "q", "status": "queued", "submitted": 1, "request": {}}
+    assert client.post("/api/jobs/q/cancel").json()["status"] == "cancelled"
+    assert client.post("/api/jobs/q/cancel").status_code == 409
+    assert client.post("/api/jobs/none/cancel").status_code == 404
