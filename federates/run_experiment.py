@@ -37,7 +37,10 @@ ATTACK_FIELDS = {"type": "attack", "target": "target", "fake": "fake", "start": 
                  "period_s": "drop_period",
                  "burst_s": "drop_burst",
                  "bias": "sensor_bias",
-                 "noise": "sensor_noise"}
+                 "noise": "sensor_noise",
+                 "load_pct": "load_pct",
+                 "load_buses": "load_buses",
+                 "switch_s": "load_switch"}
 ATTACK_DEFAULTS = {"attack": "none", "target": None, "fake": None, "attack_start": 3.0, "attack_end": 8.0,
                    "attack_delay": 100.0, "record_s": None, "ramp_s": 0.0, "attack_vset": 1.12,
                    "attack_angle": 5.0,
@@ -47,7 +50,10 @@ ATTACK_DEFAULTS = {"attack": "none", "target": None, "fake": None, "attack_start
                    "drop_period": 0.0,
                    "drop_burst": 0.5,
                    "sensor_bias": 0.02,
-                   "sensor_noise": 0.01}
+                   "sensor_noise": 0.01,
+                   "load_pct": 30.0,
+                   "load_buses": None,
+                   "load_switch": 0.0}
 ATTACKS = ["none", "fdi-simple", "fdi-stealthy", "drop", "delay", "replay", "cmd-drop", "cmd-delay", "cmd-inject",
            "coordinated",
            "gps-spoof",
@@ -55,14 +61,15 @@ ATTACKS = ["none", "fdi-simple", "fdi-stealthy", "drop", "delay", "replay", "cmd
            "sensor-stuck",
            "sensor-noise",
            "fb-fake",
-           "fb-drop"]
+           "fb-drop",
+           "load-alter"]
 
 # attacks on the measurements of chosen PMUs
 PMU_ATTACKS = ("drop", "delay", "replay", "gps-spoof",
                "sensor-bias", "sensor-stuck", "sensor-noise")     # sensor-*: faults, not attacks
 
 
-def pmu_list(text):
+def bus_list(text):
     return [int(b) for b in text.split(",")]
 
 
@@ -124,12 +131,15 @@ def parse_args(argv=None):
     a.add_argument("--attack-vset", type=float, default=1.12, help="forged generator setpoint, 0.8-1.2 pu")
     a.add_argument("--attack-angle", type=float, default=5.0, help="gps-spoof: phase angle error at the start (degrees)")
     a.add_argument("--attack-drift", type=float, default=0.0, help="gps-spoof: growth of the angle error (degrees/s)")
-    a.add_argument("--attack-pmus", type=pmu_list, default=None, metavar="BUS,BUS", help="PMU buses to attack instead of those that see --target")
+    a.add_argument("--attack-pmus", type=bus_list, default=None, metavar="BUS,BUS", help="PMU buses to attack instead of those that see --target")
     a.add_argument("--drop-rate", type=float, default=1.0, help="drop: share of the frames lost, 0-1 (random)")
     a.add_argument("--drop-period", type=float, default=0.0, help="drop: repeat in bursts with this period (s; 0 = continuous)")
     a.add_argument("--drop-burst", type=float, default=0.5, help="drop: length of each burst (s)")
     a.add_argument("--sensor-bias", type=float, default=0.02, help="sensor-bias: relative magnitude error of the PMU")
     a.add_argument("--sensor-noise", type=float, default=0.01, help="sensor-noise: extra relative noise std-dev")
+    a.add_argument("--load-pct", type=float, default=30.0, help="load-alter: change of the attacked loads (percent)")
+    a.add_argument("--load-buses", type=bus_list, default=None, metavar="BUS,BUS", help="load-alter: load buses (default: all)")
+    a.add_argument("--load-switch", type=float, default=0.0, help="load-alter: switch on and off every so many seconds (0 = stay on)")
     a.add_argument("--bdd", default="on", choices=["on", "off"], help="chi-square bad data detection")
     a.add_argument("--control", default="on", choices=["on", "off"])
     a.add_argument("--telemetry-s", type=float, default=2.0, help="generator setpoint telemetry interval (s; default 2)")
@@ -296,6 +306,15 @@ def build_attack(args, layout, V0, event):
             one = obs if chosen else [target] if target in obs else obs[:1]
             attack = {"type": "gps-spoof", "targets": one, "angle_deg": args.attack_angle,
                       "drift_deg_s": args.attack_drift}
+    elif args.attack == "load-alter":
+        loads = {b["id"] for b in net.buses if b["pd"] or b["qd"]}
+        buses = sorted(set(args.load_buses or loads))
+        if set(buses) - loads:
+            raise ValueError(f"bus {min(set(buses) - loads)} has no load")
+        if args.load_switch < 0:
+            raise ValueError("load switching time must be >= 0")
+        # carried out by the grid federate: compromised smart loads, not network traffic
+        attack = {"type": "load-alter", "targets": [], "loads": buses, "pct": args.load_pct, "switch_s": args.load_switch}
     elif args.attack.startswith(("cmd-", "fb-")) or args.attack == "coordinated":
         attack = {"type": args.attack, "targets": [], "gen_targets": [target]}
         if args.attack in ("cmd-drop", "cmd-delay"):
@@ -370,6 +389,11 @@ def build_configs(args, run_dir, cl, port):
            "qlim": args.qlim}
     if more_events:
         run["more_events"] = more_events
+    load_attacks = [a for a, _, _ in planned if a["type"] == "load-alter"]
+    if load_attacks:
+        if args.mode == "dynamic":
+            raise SystemExit("load-altering attacks are available in the quasi-steady-state mode only")
+        run["load_attacks"] = load_attacks
     for e in events:
         if args.mode == "dynamic" and e["type"] == "load_step":
             raise SystemExit("load steps are available in the quasi-steady-state mode only")
@@ -378,7 +402,8 @@ def build_configs(args, run_dir, cl, port):
     meta = {"args": vars(args), "target_bus": target, "attack_plan": plan,
             "attacks": [{"type": k, "target_bus": tgt, "window_s": [a["start"], a["end"]],
                          "compromised_pmus": p["compromised_pmus"] if p else a.get("targets", []),
-                         "generator_targets": a.get("gen_targets", [])}
+                         "generator_targets": a.get("gen_targets", []),
+                         **({"loads": a["loads"]} if "loads" in a else {})}
                         for k, (a, p, tgt) in zip(kinds, planned) if k != "none"],
             "grid_name": grid_name(args, topo),
             "cluster": {"placement": {r: cl["placement"].get(r, cl["head"]) for r in ("broker", "grid", "ns3", "cc")},

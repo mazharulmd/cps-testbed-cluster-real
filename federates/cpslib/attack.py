@@ -15,6 +15,15 @@ at bus b, which shifts every measurement row h by h_b * c.
 import numpy as np
 
 
+def loads_altered(attack, t):
+    """True while a load-altering attack holds its loads at the changed level: always inside the
+    window, or every other switch_s seconds when it switches them on and off."""
+    if not attack["start"] <= t < attack["end"]:
+        return False
+    period = attack.get("switch_s", 0)
+    return not period or int((t - attack["start"] + 1e-9) / period) % 2 == 0
+
+
 def plan_fdi(layout, V_base, target_bus, v_fake, mode="simple"):
     net = layout.net
     b = net.idx[target_bus]

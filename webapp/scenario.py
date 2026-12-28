@@ -71,7 +71,8 @@ AttackType = Literal["none", "fdi-simple", "fdi-stealthy", "delay", "drop", "rep
                      "sensor-stuck",
                      "sensor-noise",
                      "fb-fake",
-                     "fb-drop"]
+                     "fb-drop",
+                     "load-alter"]
 
 
 class Attack(Strict):
@@ -84,6 +85,9 @@ class Attack(Strict):
     record_s: Optional[float] = Field(None, gt=0)
     ramp_s: float = Field(0, ge=0)
     vset: float = Field(1.12, ge=0.8, le=1.2)
+    switch_s: float = Field(0, ge=0, le=60)                # load-alter: on for this long, off for this long
+    load_buses: Optional[List[int]] = Field(None, min_length=1, max_length=5000)      # load-alter; null = every load
+    load_pct: float = Field(30, ge=-90, le=500)               # load-alter
     noise: float = Field(0.01, gt=0, le=0.5)                # sensor-noise
     bias: float = Field(0.02, ge=-0.5, le=0.5)              # sensor-bias
     burst_s: float = Field(0.5, gt=0, le=60)               # drop: bursts
@@ -141,6 +145,8 @@ class Scenario(Strict):
                 raise ValueError(f"event '{event.type}' needs mode: dynamic")
             if self.mode == "dynamic" and event.type == "load_step":
                 raise ValueError("event 'load_step' is available with mode: qss only")
+        if self.mode == "dynamic" and any(a.type == "load-alter" for a in [self.attack] + self.more_attacks):
+            raise ValueError("attack 'load-alter' is available with mode: qss only")
         if self.mode == "dynamic" and self.solver != "gridpack":
             raise ValueError("mode: dynamic needs solver: gridpack")
         return self
@@ -157,6 +163,9 @@ class Scenario(Strict):
             "attack": self.attack.type, "target": self.attack.target, "fake": self.attack.fake,
             "attack_start": self.attack.start, "attack_end": self.attack.end, "attack_delay": self.attack.delay_ms,
             "record_s": self.attack.record_s, "ramp_s": self.attack.ramp_s, "attack_vset": self.attack.vset,
+            "load_switch": self.attack.switch_s,
+            "load_buses": self.attack.load_buses,
+            "load_pct": self.attack.load_pct,
             "sensor_noise": self.attack.noise,
             "sensor_bias": self.attack.bias,
             "drop_burst": self.attack.burst_s,

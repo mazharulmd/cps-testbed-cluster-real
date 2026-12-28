@@ -81,6 +81,9 @@ class RunRequest(BaseModel):
     record_s: Optional[float] = Field(None, gt=0)
     ramp_s: float = Field(0, ge=0)
     attack_vset: float = Field(1.12, ge=0.8, le=1.2)
+    load_switch: float = Field(0, ge=0, le=60)                # load-alter: on for this long, off for this long
+    load_buses: Optional[List[int]] = Field(None, min_length=1, max_length=5000)      # load-alter; null = every load
+    load_pct: float = Field(30, ge=-90, le=500)               # load-alter
     sensor_noise: float = Field(0.01, gt=0, le=0.5)                # sensor-noise
     sensor_bias: float = Field(0.02, ge=-0.5, le=0.5)              # sensor-bias
     drop_burst: float = Field(0.5, gt=0, le=60)               # drop: bursts
@@ -111,6 +114,9 @@ class RunRequest(BaseModel):
         attack = scen.Attack(type=self.attack, target=self.target, fake=self.fake,
                             start=self.attack_start, end=self.attack_end, delay_ms=self.attack_delay,
                             record_s=self.record_s, ramp_s=self.ramp_s, vset=self.attack_vset,
+                            switch_s=self.load_switch,
+                            load_buses=self.load_buses,
+                            load_pct=self.load_pct,
                             noise=self.sensor_noise,
                             bias=self.sensor_bias,
                             burst_s=self.drop_burst,
@@ -141,7 +147,7 @@ class RunRequest(BaseModel):
                     if attack.type != "none":
                         a += ["--also-attack", attack.model_dump_json(exclude_none=True)]
                 continue
-            if k == "attack_pmus" and v:
+            if k in ("attack_pmus", "load_buses") and v:
                 v = ",".join(map(str, v))
             if v is None or k == "case":
                 continue

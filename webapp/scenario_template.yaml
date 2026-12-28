@@ -42,6 +42,7 @@ attack:
   type: fdi-simple           # example; none | fdi-simple | fdi-stealthy | delay | drop | replay
                             #   | cmd-drop | cmd-delay | cmd-inject | coordinated | gps-spoof
                             #   | fb-fake | fb-drop (generator telemetry and acknowledgements)
+                            #   | load-alter (compromised smart loads; qss only)
                             # sensor faults (no attacker): sensor-bias | sensor-stuck | sensor-noise
   target: 49                 # example; FDI/drop/delay: bus to hide (empty = highest voltage)
                             # replay: explicit bus = observing PMUs; null/omitted = ALL PMUs
@@ -61,6 +62,9 @@ attack:
   burst_s: 0.5
   bias: 0.02                # sensor-bias: relative magnitude error of one PMU (as gps-spoof)
   noise: 0.01               # sensor-noise: extra relative noise; sensor-stuck repeats its first frame
+  load_pct: 30              # load-alter: change of the attacked loads in percent
+  load_buses: null          # load-alter: list of load buses; null = every load
+  switch_s: 0               # load-alter: > 0 = on for so many seconds, then off for as many, and so on
   angle_deg: 5              # gps-spoof: phase angle error of the PMU at the start (one PMU: the one at
   drift_deg_s: 0            # the target, or the first that sees it), and its growth per second;
                             # 1 degree = 46 microseconds at 60 Hz. Magnitudes stay correct.

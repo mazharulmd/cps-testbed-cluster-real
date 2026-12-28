@@ -26,6 +26,7 @@ import helics as h
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cpslib.network import Network
 from cpslib.pmu import PmuLayout
+from cpslib.attack import loads_altered
 from cpslib.control import AppliedCommands
 from cpslib.gridpack import (GridPackMPISolver, GridPackDynamicSolver, server_available,
                              DSF_SERVER)
@@ -108,6 +109,8 @@ def main(cfg_path):
 
     applied_commands = AppliedCommands()
     open_branches = set()       # branches out of service since the start
+    load_attacks = cfg.get("load_attacks", [])
+    altered = [False] * len(load_attacks)
     k = 0
     last_commands = None
     while True:
@@ -139,6 +142,18 @@ def main(cfg_path):
         walk = walk + lp["walk"] * np.sqrt(dt) * rng.standard_normal(net.n)
         scale = 1 + lp["amplitude"] * np.sin(2 * np.pi * t / lp["period"]) + walk
         pd, qd = (pd0.copy(), qd0.copy()) if dynamic else (pd0 * scale, qd0 * scale)   # dynamic: constant-impedance loads
+        for n, attack in enumerate(load_attacks):
+            on = loads_altered(attack, t)
+            if on:
+                i = [net.idx[b] for b in attack["loads"]]
+                pd[i] *= 1 + attack["pct"] / 100; qd[i] *= 1 + attack["pct"] / 100
+            if on != altered[n]:
+                altered[n] = on
+                what = (f"event: attack changes {len(attack['loads'])} loads by {attack['pct']:+g}%" if on
+                        else f"event: attack returns {len(attack['loads'])} loads to normal")
+                aw.writerow([t, "", "", "", "", what, ""])
+                applied_now.append({"gen_bus": None, "vset": None, "reason": what})
+                print(f"[GRID] t={t:.2f}s {what}", flush=True)
         for ev in events:
             if ev.get("type") == "load_step" and t >= ev["t"]:
                 i = net.idx[ev["bus"]]
