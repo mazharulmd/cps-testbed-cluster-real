@@ -310,9 +310,6 @@ def test_dashboard_attack_controls(repo_root):
     web.feed((repo_root / 'webapp/index.html').read_text())
     assert set(TYPES) <= web.options
     assert {'record_s', 'ramp_s', 'attack_vset'} <= web.fields
-    nodes = json.loads((repo_root / 'node-red/flows.json').read_text())
-    node = next(n for n in nodes if 'Cyber attack' in n.get('format', ''))
-    dashboard = Controls()
-    dashboard.feed(node['format'])
-    assert set(TYPES) <= dashboard.options
-    assert {'f.attack.record_s', 'f.attack.ramp_s', 'f.attack.vset'} <= dashboard.fields
+    # the dashboard builds its form from the catalogue (tests/test_catalog.py)
+    form = (repo_root / 'node-red/public/ui/experiment.js').read_text()
+    assert "api('/api/catalog')" in form and 'def.fields.map' in form

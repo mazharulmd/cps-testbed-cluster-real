@@ -15,6 +15,9 @@ export function h (tag, attrs, ...children) {
   return el
 }
 
+// replace what is in an element; arrays are flattened and empty values left out, as in h()
+export const fill = (el, ...children) => el.replaceChildren(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false))
+
 export const num = (v, d = 2) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) ? '–' : String(Number(Number(v).toFixed(d)))
 
 // requests go through Node-RED (/cps/api/...), which adds the API login

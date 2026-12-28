@@ -49,3 +49,15 @@
 .cps-sev.critical { background: #b71c1c; color: #fff; } .cps-sev.high { background: #ffccbc; color: #8c1d00; } .cps-sev.medium { background: #fff0b3; color: #6b4e00; } .cps-sev.low { background: #e3eaee; color: #37474f; }
 .cps-sev.none { opacity: 0.45; } .cps-alist { max-height: 300px; overflow: auto; } .cps-bar .chk { font-size: 12px; color: #37474f; }
 @media (max-width: 600px) { .cps-card { padding: 10px; } }
+.cps-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 10px; }
+.cps-scard { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; text-align: left; background: #fff; border: 1px solid #cfd8dc; border-radius: 6px; padding: 10px 12px; font-size: 13px; color: #37474f; cursor: pointer; }
+.cps-scard b { font-size: 14px; color: #263238; } .cps-scard small { color: #607d8b; } .cps-scard:hover { border-color: #257de0; } .cps-scard.sel { border-color: #1565c0; box-shadow: inset 0 0 0 1px #1565c0; background: #f4f9fe; }
+.cps-scard:focus-visible { outline: 2px solid #257de0; outline-offset: 2px; }
+.cps-level { font-size: 11px; font-weight: 600; border-radius: 3px; padding: 0 6px; background: #e3eaee; color: #37474f; } .cps-level.medium { background: #fff0b3; color: #6b4e00; } .cps-level.advanced { background: #ffccbc; color: #8c1d00; }
+.cps-page fieldset { border: 1px solid #cfd8dc; border-radius: 6px; padding: 8px 12px 12px; min-width: 0; } .cps-page legend { font-weight: 600; font-size: 13px; padding: 0 4px; }
+.cps-page .cps-fgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 10px; margin-bottom: 10px; }
+.cps-f { display: block; font-size: 12px; color: #546e7a; margin-top: 6px; } .cps-f > span { display: block; margin-bottom: 2px; } .cps-f small { display: block; color: #78909c; }
+.cps-f input, .cps-f select { width: 100%; box-sizing: border-box; border: 1px solid #b0bec5; border-radius: 4px; padding: 5px 7px; font-size: 14px; color: #263238; background: #fff; appearance: auto; }
+.cps-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr)); gap: 2px 12px; margin-bottom: 8px; } .cps-item { margin-bottom: 10px; }
+.cps-page .chk { font-size: 13px; color: #37474f; display: block; margin: 8px 0; }
+.cps-ciplot { width: 100%; max-width: 900px; } .cps-ciplot text { font-size: 12px; fill: #37474f; } .cps-ciplot .grid { stroke: #e8edf0; } .cps-ciplot .ci { stroke: #257de0; stroke-width: 2; } .cps-ciplot .mean { fill: #257de0; stroke: #fff; stroke-width: 2; }

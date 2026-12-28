@@ -1,5 +1,5 @@
 // Live page: the running experiment (or the last one). Run and bus are chosen per browser tab.
-import { h, num, api, mine, kpi, chip, table, section, empty, failed } from './core.js'
+import { h, fill, num, api, mine, kpi, chip, table, section, empty, failed } from './core.js'
 import { Sync } from './chart.js'
 import { gridView } from './grid.js'
 import { alarmPanel } from './alarms.js'
@@ -43,7 +43,7 @@ export function mount (root) {
   function draw (L, active) {
     const last = L.last || {}; const top = L.truth_max[L.truth_max.length - 1]; const f = L.freq && L.freq[L.freq.length - 1]
     if (document.activeElement !== input) input.value = L.bus
-    head.replaceChildren(active.length > 1 ? h('div', { class: 'cps-tags' }, active.map((id) => h('button', { class: 'cps-runbtn' + (id === L.run_id ? ' sel' : ''), type: 'button', onclick: () => { run = id; mine.set('live.run', id); bus = null; mine.set('live.bus', null); sig = ''; tick() } }, id))) : '',
+    fill(head, active.length > 1 ? h('div', { class: 'cps-tags' }, active.map((id) => h('button', { class: 'cps-runbtn' + (id === L.run_id ? ' sel' : ''), type: 'button', onclick: () => { run = id; mine.set('live.run', id); bus = null; mine.set('live.bus', null); sig = ''; tick() } }, id))) : '',
       h('div', { class: 'cps-title' }, L.name, ' ', h('span', { class: 'sub' }, `${L.grid} · ${L.run_id} `), L.done ? chip('finished', 'ok') : chip('running', 'run')),
       h('div', { class: 'cps-progress' }, h('div', { style: `width:${Math.min(100, 100 * L.t / L.duration).toFixed(1)}%` })),
       h('div', { class: 'cps-tags' }, [L.mode === 'dynamic' ? 'dynamic simulation' : 'quasi-steady state', 'attack ' + L.attack, 'event ' + L.event].map((t) => chip(t, 'tag'))),

@@ -962,7 +962,7 @@
         "width": 0,
         "height": 0,
         "head": "",
-        "format": ".cps { font-size: 14px; color: #263238; width: 100%; }\n.cps .sub, .cps-line.sub { color: #78909c; font-size: 12px; font-weight: normal; }\n.cps-scroll { overflow-x: auto; width: 100%; }\n.cps-tbl { border-collapse: collapse; width: 100%; font-size: 13px; }\n.cps-tbl th { text-align: left; font-weight: 600; color: #546e7a; border-bottom: 2px solid #cfd8dc; padding: 6px 8px; white-space: nowrap; }\n.cps-tbl td { border-bottom: 1px solid #eceff1; padding: 6px 8px; vertical-align: top; }\n.cps-tbl .r { text-align: right; font-variant-numeric: tabular-nums; }\n.cps-tbl td.bad { color: #c62828; font-weight: 600; }\n.cps-click tbody tr { cursor: pointer; }\n.cps-click tbody tr:hover { background: #f5f9ff; }\n.cps-click tbody tr.sel { background: #e3f2fd; }\n.cps-empty { color: #90a4ae; padding: 12px 4px; }\n.cps-err { color: #b71c1c; background: #ffebee; border-radius: 4px; padding: 8px 10px; }\n.cps-ok { color: #1b5e20; background: #e8f5e9; border-radius: 4px; padding: 8px 10px; }\n.cps-chip { display: inline-block; border-radius: 10px; padding: 1px 8px; font-size: 12px; background: #eceff1; color: #37474f; white-space: nowrap; }\n.cps-chip.q { background: #fff8e1; color: #8d6e00; }\n.cps-chip.run { background: #e3f2fd; color: #0d47a1; }\n.cps-chip.ok { background: #e8f5e9; color: #1b5e20; }\n.cps-chip.bad { background: #ffebee; color: #b71c1c; }\n.cps-chip.role { background: #ede7f6; color: #4527a0; }\n.cps-chip.tag { background: #eceff1; }\n.cps-log { margin: 0; font-size: 11px; max-width: 420px; white-space: pre-wrap; word-break: break-all; color: #546e7a; }\n.cps-nodes { display: flex; flex-wrap: wrap; gap: 10px; }\n.cps-node { border: 1px solid #cfd8dc; border-radius: 6px; padding: 8px 12px; min-width: 170px; }\n.cps-node .h { font-weight: 600; font-size: 15px; display: flex; align-items: center; gap: 6px; }\n.cps-node .dot { width: 9px; height: 9px; border-radius: 50%; background: #2e7d32; display: inline-block; }\n.cps-node.down .dot { background: #c62828; }\n.cps-node .roles { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }\n.cps-line { margin-top: 10px; }\n.cps-help p { margin: 0 0 8px; line-height: 1.45; }\n.cps-help code, .cps code { background: #eceff1; border-radius: 3px; padding: 0 4px; font-size: 12px; }\n.cps-title { font-size: 17px; font-weight: 600; margin-bottom: 6px; }\n.cps-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }\n.cps-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }\n.cps-kpi { border-radius: 6px; padding: 8px 10px; background: #f5f7f8; border-left: 4px solid #b0bec5; }\n.cps-kpi .v { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }\n.cps-kpi .l { font-size: 12px; color: #607d8b; }\n.cps-kpi.good { border-left-color: #2e7d32; background: #f1f8f2; }\n.cps-kpi.warn { border-left-color: #f9a825; background: #fffbea; }\n.cps-kpi.bad { border-left-color: #c62828; background: #fdf0f0; }\n.cps-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }\n.cps-chart.wide { grid-column: 1 / -1; }\n.cps-profctl { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }\n.cps-profctl input[type=range] { flex: 1; min-width: 160px; }\n.cps-profctl .cps-tin { width: 90px; border: 1px solid #b0bec5; border-radius: 4px; padding: 3px 6px; }\n.cps-chart svg { width: 100%; height: auto; display: block; }\n.cps-ctitle { font-weight: 600; font-size: 13px; color: #37474f; margin-bottom: 2px; }\n.cps-chart .cps-grid { stroke: #eceff1; stroke-width: 1; }\n.cps-chart .cps-axis { stroke: #90a4ae; stroke-width: 1; }\n.cps-chart .cps-tick { font-size: 15px; fill: #78909c; }\n.cps-chart .cps-lbl { font-size: 15px; fill: #546e7a; }\n.cps-chart .cps-band { fill: #ffcdd2; opacity: 0.45; }\n.cps-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: #546e7a; margin-top: 2px; }\n.cps-key { display: inline-flex; align-items: center; gap: 5px; }\n.cps-key i { width: 14px; height: 3px; display: inline-block; }\n.cps-key i.dash { height: 0; border-top: 2px dashed; }\n.cps-key i.band { height: 10px; background: #ffcdd2; }\n.cps-progress { height: 6px; background: #eceff1; border-radius: 3px; overflow: hidden; margin: 2px 0 10px; }\n.cps-progress div { height: 100%; background: #1565c0; transition: width 0.4s; }\n.cps-runbtn { border: 1px solid #cfd8dc; border-radius: 12px; padding: 2px 10px; font-size: 12px; background: #fff; cursor: pointer; }\n.cps-runbtn.sel { background: #e3f2fd; border-color: #1565c0; }\n/* experiment form and cluster settings */\n.cps-form .cps-presets { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }\n.cps-form .cps-presets .lbl { color: #546e7a; font-size: 13px; margin-right: 4px; }\n.cps-form .cps-fgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }\n.cps-form fieldset { border: 1px solid #cfd8dc; border-radius: 6px; padding: 6px 10px 10px; margin: 0; min-width: 0; }\n.cps-form legend { font-weight: 600; font-size: 13px; color: #37474f; padding: 0 4px; }\n.cps-form label { display: block; font-size: 12px; color: #546e7a; margin-top: 6px; }\n.cps-form label.chk { display: flex; gap: 6px; align-items: center; color: #37474f; font-size: 13px; }\n.cps-form input:not([type=checkbox]), .cps-form select { display: block; width: 100%; box-sizing: border-box; margin-top: 2px;\n  border: 1px solid #b0bec5; border-radius: 4px; padding: 5px 6px; font-size: 14px; color: #263238; background: #fff; }\n.cps-form .hint { font-size: 12px; color: #78909c; margin-top: 6px; line-height: 1.35; }\n.cps-form .cps-factions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0 8px; }\n.cps-go { background: #1565c0; color: #fff; border: 0; border-radius: 4px; padding: 8px 18px; font-size: 14px; font-weight: 600; cursor: pointer; }\n.cps-go:disabled { background: #90a4ae; cursor: default; }\n.cps-link { color: #1565c0; font-weight: 600; text-decoration: none; }\n.cps-noderow { display: grid; grid-template-columns: 1fr 70px auto; gap: 6px; margin-bottom: 6px; align-items: center; }\n.cps-noderow input { margin-top: 0 !important; }\n/* Inside page */\n.cps-flow { width: 100%; max-width: 900px; height: auto; display: block; margin: 4px auto 6px; }\n.cps-fbox { fill: #e3f2fd; stroke: #1565c0; stroke-width: 1.5; }\n.cps-fbox.obs { fill: #f5f5f5; stroke: #90a4ae; }\n.cps-ftitle { font-size: 16px; font-weight: 600; fill: #263238; }\n.cps-fsub { font-size: 12px; fill: #546e7a; }\n.cps-ftime { font-size: 13px; fill: #0d47a1; font-weight: 600; }\n.cps-alabel { font-size: 11px; fill: #455a64; }\n.cps-alabel .tn { font-weight: 600; fill: #263238; }\n.cps-sect { font-weight: 600; font-size: 13px; color: #37474f; margin: 12px 0 6px; }\n.cps-rank { display: grid; grid-template-columns: 60px 90px 1fr 170px; gap: 8px; align-items: center; font-size: 13px; margin-bottom: 4px; }\n.cps-rank .rn { font-weight: 600; } .cps-rank .rh { color: #546e7a; } .cps-rank .rv { color: #546e7a; font-size: 12px; }\n.cps-rank .rb { background: #eceff1; height: 10px; border-radius: 5px; overflow: hidden; }\n.cps-rank .rb i { display: block; height: 100%; background: #2e7d32; }\n.cps-pmus { display: flex; flex-wrap: wrap; gap: 3px; margin-bottom: 6px; }\n.cps-pmu { min-width: 26px; height: 22px; padding: 0 3px; border-radius: 3px; font-size: 11px; line-height: 22px; text-align: center; color: #fff; background: #43a047; cursor: default; }\n.cps-pmus:has(.cps-pmu:nth-child(81)) .cps-pmu { min-width: 10px; height: 10px; padding: 0; }\n.cps-pmu.late { background: #f9a825; } .cps-pmu.lost { background: #e53935; } .cps-pmu.drop { background: #6d4c41; }\n.cps-pmu.atk { background: #8e24aa; } .cps-pmu.idle { background: #b0bec5; }\n.cps-key i.sq { width: 10px; height: 10px; border-radius: 2px; }\n.cps-key i.sq.ok { background: #43a047; } .cps-key i.sq.late { background: #f9a825; } .cps-key i.sq.lost { background: #e53935; }\n.cps-key i.sq.drop { background: #6d4c41; } .cps-key i.sq.atk { background: #8e24aa; }\n.cps-trace.key { max-height: 360px; }\n.cps-trace { max-height: 420px; overflow-y: auto; font-size: 13px; }\n.cps-trace .row { display: grid; grid-template-columns: 64px 118px 1fr; gap: 6px; padding: 4px 0; border-bottom: 1px solid #eceff1; align-items: start; }\n.cps-trace .t { color: #78909c; font-variant-numeric: tabular-nums; text-align: right; }\n.cps-chip.eng.gp { background: #e8f5e9; color: #1b5e20; } .cps-chip.eng.ns { background: #e0f2f1; color: #004d40; }\n.cps-chip.eng.cc { background: #f3e5f5; color: #4a148c; } .cps-chip.eng.hx { background: #e3f2fd; color: #0d47a1; }\n/* header of every page: branding bar and page tabs, fixed at the top while the page scrolls */\n.v-main:has(> .cps-header) { display: flex; flex-direction: column; }\n.cps-header { order: -1; position: sticky; top: 0; z-index: 1000; box-shadow: 0 1px 4px rgba(38, 50, 56, 0.25); }\n.cps-brand { display: flex; align-items: center; gap: 18px; padding: 9px 18px; background: #fff; border-bottom: 1px solid #cfd8dc; }\n.cps-brand img { height: 62px; width: auto; display: block; flex: none; }\n.cps-brand .txt { flex: 1; min-width: 0; }\n.cps-brand .t { font-size: 23px; font-weight: 600; line-height: 1.25; color: #263238; }\n.cps-brand .s { font-size: 14px; line-height: 1.35; color: #546e7a; }\n.cps-nav { display: flex; padding: 0 8px; background: #263238; overflow-x: auto; }\n.cps-nav .tab { position: relative; display: flex; align-items: center; gap: 7px; height: 40px; padding: 0 16px; box-sizing: border-box;\n  border-bottom: 3px solid transparent; color: #b0bec5; font-size: 14px; font-weight: 500; white-space: nowrap; text-decoration: none;\n  cursor: pointer; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }\n.cps-nav .tab:hover { background: rgba(255, 255, 255, 0.07); color: #fff; border-bottom-color: #607d8b; }\n.cps-nav .tab.on { background: rgba(79, 195, 247, 0.16); color: #fff; border-bottom-color: #4fc3f7; }\n.cps-nav .tab:focus-visible { outline: 2px solid #4fc3f7; outline-offset: -2px; }\n.cps-nav .mdi { font-size: 18px; line-height: 1; }\n.cps-nav small { margin-left: 6px; font-size: 11px; font-weight: normal; opacity: 0.75; }\n.cps-nav .short { display: none; }\n.cps-nav .dot { width: 8px; height: 8px; border-radius: 50%; background: #66bb6a; animation: cps-pulse 1.6s infinite; }\n@keyframes cps-pulse { 0% { box-shadow: 0 0 0 0 rgba(102, 187, 106, 0.7); } 70%, 100% { box-shadow: 0 0 0 7px rgba(102, 187, 106, 0); } }\n@media (prefers-reduced-motion: reduce) { .cps-nav .dot { animation: none; } .cps-nav .tab { transition: none; } }\n@media (max-width: 800px) {\n  .cps-brand { flex-wrap: wrap; gap: 4px 8px; padding: 7px 10px; }\n  .cps-brand img { height: 40px; }\n  .cps-brand .txt { display: contents; }\n  .cps-brand .t { flex: 1; min-width: 0; font-size: 16px; line-height: 1.2; }\n  .cps-brand .s { order: 1; flex-basis: 100%; font-size: 11px; }\n  .cps-nav { padding: 0; }\n  .cps-nav .tab { flex: 1 1 auto; min-width: 46px; height: 46px; flex-direction: column; justify-content: center; gap: 3px; padding: 0 2px; font-size: 11px; }\n  .cps-nav .long { display: none; }\n  .cps-nav .short { display: inline; }\n  .cps-nav .dot { position: absolute; top: 6px; left: calc(50% + 12px); }\n}\n@media (max-height: 480px) { .cps-header { position: static; } }\n.cps-plain, .cps-plain > .v-card { border: 0 !important; background: transparent !important; box-shadow: none !important; }\n",
+        "format": ".cps { font-size: 14px; color: #263238; width: 100%; }\n.cps .sub, .cps-line.sub { color: #78909c; font-size: 12px; font-weight: normal; }\n.cps-scroll { overflow-x: auto; width: 100%; }\n.cps-tbl { border-collapse: collapse; width: 100%; font-size: 13px; }\n.cps-tbl th { text-align: left; font-weight: 600; color: #546e7a; border-bottom: 2px solid #cfd8dc; padding: 6px 8px; white-space: nowrap; }\n.cps-tbl td { border-bottom: 1px solid #eceff1; padding: 6px 8px; vertical-align: top; }\n.cps-tbl .r { text-align: right; font-variant-numeric: tabular-nums; }\n.cps-tbl td.bad { color: #c62828; font-weight: 600; }\n.cps-click tbody tr { cursor: pointer; }\n.cps-click tbody tr:hover { background: #f5f9ff; }\n.cps-click tbody tr.sel { background: #e3f2fd; }\n.cps-empty { color: #90a4ae; padding: 12px 4px; }\n.cps-err { color: #b71c1c; background: #ffebee; border-radius: 4px; padding: 8px 10px; }\n.cps-ok { color: #1b5e20; background: #e8f5e9; border-radius: 4px; padding: 8px 10px; }\n.cps-chip { display: inline-block; border-radius: 10px; padding: 1px 8px; font-size: 12px; background: #eceff1; color: #37474f; white-space: nowrap; }\n.cps-chip.q { background: #fff8e1; color: #8d6e00; }\n.cps-chip.run { background: #e3f2fd; color: #0d47a1; }\n.cps-chip.ok { background: #e8f5e9; color: #1b5e20; }\n.cps-chip.bad { background: #ffebee; color: #b71c1c; }\n.cps-chip.role { background: #ede7f6; color: #4527a0; }\n.cps-chip.tag { background: #eceff1; }\n.cps-log { margin: 0; font-size: 11px; max-width: 420px; white-space: pre-wrap; word-break: break-all; color: #546e7a; }\n.cps-nodes { display: flex; flex-wrap: wrap; gap: 10px; }\n.cps-node { border: 1px solid #cfd8dc; border-radius: 6px; padding: 8px 12px; min-width: 170px; }\n.cps-node .h { font-weight: 600; font-size: 15px; display: flex; align-items: center; gap: 6px; }\n.cps-node .dot { width: 9px; height: 9px; border-radius: 50%; background: #2e7d32; display: inline-block; }\n.cps-node.down .dot { background: #c62828; }\n.cps-node .roles { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }\n.cps-line { margin-top: 10px; }\n.cps-help p { margin: 0 0 8px; line-height: 1.45; }\n.cps-help code, .cps code { background: #eceff1; border-radius: 3px; padding: 0 4px; font-size: 12px; }\n.cps-title { font-size: 17px; font-weight: 600; margin-bottom: 6px; }\n.cps-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }\n.cps-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }\n.cps-kpi { border-radius: 6px; padding: 8px 10px; background: #f5f7f8; border-left: 4px solid #b0bec5; }\n.cps-kpi .v { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }\n.cps-kpi .l { font-size: 12px; color: #607d8b; }\n.cps-kpi.good { border-left-color: #2e7d32; background: #f1f8f2; }\n.cps-kpi.warn { border-left-color: #f9a825; background: #fffbea; }\n.cps-kpi.bad { border-left-color: #c62828; background: #fdf0f0; }\n.cps-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }\n.cps-chart.wide { grid-column: 1 / -1; }\n.cps-profctl { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }\n.cps-profctl input[type=range] { flex: 1; min-width: 160px; }\n.cps-profctl .cps-tin { width: 90px; border: 1px solid #b0bec5; border-radius: 4px; padding: 3px 6px; }\n.cps-chart svg { width: 100%; height: auto; display: block; }\n.cps-ctitle { font-weight: 600; font-size: 13px; color: #37474f; margin-bottom: 2px; }\n.cps-chart .cps-grid { stroke: #eceff1; stroke-width: 1; }\n.cps-chart .cps-axis { stroke: #90a4ae; stroke-width: 1; }\n.cps-chart .cps-tick { font-size: 15px; fill: #78909c; }\n.cps-chart .cps-lbl { font-size: 15px; fill: #546e7a; }\n.cps-chart .cps-band { fill: #ffcdd2; opacity: 0.45; }\n.cps-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: #546e7a; margin-top: 2px; }\n.cps-key { display: inline-flex; align-items: center; gap: 5px; }\n.cps-key i { width: 14px; height: 3px; display: inline-block; }\n.cps-key i.dash { height: 0; border-top: 2px dashed; }\n.cps-key i.band { height: 10px; background: #ffcdd2; }\n.cps-progress { height: 6px; background: #eceff1; border-radius: 3px; overflow: hidden; margin: 2px 0 10px; }\n.cps-progress div { height: 100%; background: #1565c0; transition: width 0.4s; }\n.cps-runbtn { border: 1px solid #cfd8dc; border-radius: 12px; padding: 2px 10px; font-size: 12px; background: #fff; cursor: pointer; }\n.cps-runbtn.sel { background: #e3f2fd; border-color: #1565c0; }\n/* experiment form and cluster settings */\n.cps-form .cps-presets { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }\n.cps-form .cps-presets .lbl { color: #546e7a; font-size: 13px; margin-right: 4px; }\n.cps-form .cps-fgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }\n.cps-form fieldset { border: 1px solid #cfd8dc; border-radius: 6px; padding: 6px 10px 10px; margin: 0; min-width: 0; }\n.cps-form legend { font-weight: 600; font-size: 13px; color: #37474f; padding: 0 4px; }\n.cps-form label { display: block; font-size: 12px; color: #546e7a; margin-top: 6px; }\n.cps-form label.chk { display: flex; gap: 6px; align-items: center; color: #37474f; font-size: 13px; }\n.cps-form input:not([type=checkbox]), .cps-form select { display: block; width: 100%; box-sizing: border-box; margin-top: 2px;\n  border: 1px solid #b0bec5; border-radius: 4px; padding: 5px 6px; font-size: 14px; color: #263238; background: #fff; }\n.cps-form .hint { font-size: 12px; color: #78909c; margin-top: 6px; line-height: 1.35; }\n.cps-form .cps-factions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0 8px; }\n.cps-go { background: #1565c0; color: #fff; border: 0; border-radius: 4px; padding: 8px 18px; font-size: 14px; font-weight: 600; cursor: pointer; }\n.cps-go:disabled { background: #90a4ae; cursor: default; }\n.cps-link { color: #1565c0; font-weight: 600; text-decoration: none; }\n.cps-noderow { display: grid; grid-template-columns: 1fr 70px auto; gap: 6px; margin-bottom: 6px; align-items: center; }\n.cps-noderow input { margin-top: 0 !important; }\n/* Inside page */\n.cps-flow { width: 100%; max-width: 900px; height: auto; display: block; margin: 4px auto 6px; }\n.cps-fbox { fill: #e3f2fd; stroke: #1565c0; stroke-width: 1.5; }\n.cps-fbox.obs { fill: #f5f5f5; stroke: #90a4ae; }\n.cps-ftitle { font-size: 16px; font-weight: 600; fill: #263238; }\n.cps-fsub { font-size: 12px; fill: #546e7a; }\n.cps-ftime { font-size: 13px; fill: #0d47a1; font-weight: 600; }\n.cps-alabel { font-size: 11px; fill: #455a64; }\n.cps-alabel .tn { font-weight: 600; fill: #263238; }\n.cps-sect { font-weight: 600; font-size: 13px; color: #37474f; margin: 12px 0 6px; }\n.cps-rank { display: grid; grid-template-columns: 60px 90px 1fr 170px; gap: 8px; align-items: center; font-size: 13px; margin-bottom: 4px; }\n.cps-rank .rn { font-weight: 600; } .cps-rank .rh { color: #546e7a; } .cps-rank .rv { color: #546e7a; font-size: 12px; }\n.cps-rank .rb { background: #eceff1; height: 10px; border-radius: 5px; overflow: hidden; }\n.cps-rank .rb i { display: block; height: 100%; background: #2e7d32; }\n.cps-pmus { display: flex; flex-wrap: wrap; gap: 3px; margin-bottom: 6px; }\n.cps-pmu { min-width: 26px; height: 22px; padding: 0 3px; border-radius: 3px; font-size: 11px; line-height: 22px; text-align: center; color: #fff; background: #43a047; cursor: default; }\n.cps-pmus:has(.cps-pmu:nth-child(81)) .cps-pmu { min-width: 10px; height: 10px; padding: 0; }\n.cps-pmu.late { background: #f9a825; } .cps-pmu.lost { background: #e53935; } .cps-pmu.drop { background: #6d4c41; }\n.cps-pmu.atk { background: #8e24aa; } .cps-pmu.idle { background: #b0bec5; }\n.cps-key i.sq { width: 10px; height: 10px; border-radius: 2px; }\n.cps-key i.sq.ok { background: #43a047; } .cps-key i.sq.late { background: #f9a825; } .cps-key i.sq.lost { background: #e53935; }\n.cps-key i.sq.drop { background: #6d4c41; } .cps-key i.sq.atk { background: #8e24aa; }\n.cps-trace.key { max-height: 360px; }\n.cps-trace { max-height: 420px; overflow-y: auto; font-size: 13px; }\n.cps-trace .row { display: grid; grid-template-columns: 64px 118px 1fr; gap: 6px; padding: 4px 0; border-bottom: 1px solid #eceff1; align-items: start; }\n.cps-trace .t { color: #78909c; font-variant-numeric: tabular-nums; text-align: right; }\n.cps-chip.eng.gp { background: #e8f5e9; color: #1b5e20; } .cps-chip.eng.ns { background: #e0f2f1; color: #004d40; }\n.cps-chip.eng.cc { background: #f3e5f5; color: #4a148c; } .cps-chip.eng.hx { background: #e3f2fd; color: #0d47a1; }\n/* header of every page: branding bar and page tabs, fixed at the top while the page scrolls */\n.v-main:has(> .cps-header) { display: flex; flex-direction: column; }\n.cps-header { order: -1; position: sticky; top: 0; z-index: 1000; box-shadow: 0 1px 4px rgba(38, 50, 56, 0.25); }\n.cps-brand { display: flex; align-items: center; gap: 18px; padding: 9px 18px; background: #fff; border-bottom: 1px solid #cfd8dc; }\n.cps-brand img { height: 62px; width: auto; display: block; flex: none; }\n.cps-brand .txt { flex: 1; min-width: 0; }\n.cps-brand .t { font-size: 23px; font-weight: 600; line-height: 1.25; color: #263238; }\n.cps-brand .s { font-size: 14px; line-height: 1.35; color: #546e7a; }\n.cps-nav { display: flex; padding: 0 8px; background: #263238; overflow-x: auto; }\n.cps-nav .tab { position: relative; display: flex; align-items: center; gap: 7px; height: 40px; padding: 0 16px; box-sizing: border-box;\n  border-bottom: 3px solid transparent; color: #b0bec5; font-size: 14px; font-weight: 500; white-space: nowrap; text-decoration: none;\n  cursor: pointer; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }\n.cps-nav .tab:hover { background: rgba(255, 255, 255, 0.07); color: #fff; border-bottom-color: #607d8b; }\n.cps-nav .tab.on { background: rgba(79, 195, 247, 0.16); color: #fff; border-bottom-color: #4fc3f7; }\n.cps-nav .tab:focus-visible { outline: 2px solid #4fc3f7; outline-offset: -2px; }\n.cps-nav .mdi { font-size: 18px; line-height: 1; }\n.cps-nav small { margin-left: 6px; font-size: 11px; font-weight: normal; opacity: 0.75; }\n.cps-nav .short { display: none; }\n.cps-nav .dot { width: 8px; height: 8px; border-radius: 50%; background: #66bb6a; animation: cps-pulse 1.6s infinite; }\n@keyframes cps-pulse { 0% { box-shadow: 0 0 0 0 rgba(102, 187, 106, 0.7); } 70%, 100% { box-shadow: 0 0 0 7px rgba(102, 187, 106, 0); } }\n@media (prefers-reduced-motion: reduce) { .cps-nav .dot { animation: none; } .cps-nav .tab { transition: none; } }\n@media (max-width: 800px) {\n  .cps-brand { flex-wrap: wrap; gap: 4px 8px; padding: 7px 10px; }\n  .cps-brand img { height: 40px; }\n  .cps-brand .txt { display: contents; }\n  .cps-brand .t { flex: 1; min-width: 0; font-size: 16px; line-height: 1.2; }\n  .cps-brand .s { order: 1; flex-basis: 100%; font-size: 11px; }\n  .cps-nav { padding: 0; }\n  .cps-nav .tab { flex: 1 1 auto; min-width: 46px; height: 46px; flex-direction: column; justify-content: center; gap: 3px; padding: 0 2px; font-size: 11px; }\n  .cps-nav .long { display: none; }\n  .cps-nav .short { display: inline; }\n  .cps-nav .dot { position: absolute; top: 6px; left: calc(50% + 12px); }\n}\n@media (max-height: 480px) { .cps-header { position: static; } }\n.cps-plain, .cps-plain > .v-card { border: 0 !important; background: transparent !important; box-shadow: none !important; }\n.cps-plain .v-card-text, .cps-plain .nrdb-ui-group-content { padding: 0 !important; }\n",
         "storeOutMessages": true,
         "passthru": true,
         "resendOnRefresh": true,
@@ -1101,42 +1101,7 @@
             },
             {
                 "t": "eq",
-                "v": "runs",
-                "vt": "str"
-            },
-            {
-                "t": "eq",
-                "v": "run",
-                "vt": "str"
-            },
-            {
-                "t": "eq",
-                "v": "series",
-                "vt": "str"
-            },
-            {
-                "t": "eq",
                 "v": "live",
-                "vt": "str"
-            },
-            {
-                "t": "eq",
-                "v": "form_grids",
-                "vt": "str"
-            },
-            {
-                "t": "eq",
-                "v": "form_cluster",
-                "vt": "str"
-            },
-            {
-                "t": "eq",
-                "v": "form_grid",
-                "vt": "str"
-            },
-            {
-                "t": "eq",
-                "v": "form_run",
                 "vt": "str"
             },
             {
@@ -1153,16 +1118,11 @@
                 "t": "eq",
                 "v": "settings_reset",
                 "vt": "str"
-            },
-            {
-                "t": "eq",
-                "v": "profile",
-                "vt": "str"
             }
         ],
         "checkall": "false",
         "repair": false,
-        "outputs": 17,
+        "outputs": 9,
         "wires": [
             [
                 "cps_h_cluster"
@@ -1179,26 +1139,11 @@
             [
                 "cps_h_scen_upload"
             ],
-            [],
-            [],
-            [],
             [
                 "cps_h_inside",
                 "cps_h_running"
             ],
             [
-                "cps_form_state"
-            ],
-            [
-                "cps_form_state"
-            ],
-            [
-                "cps_form_state"
-            ],
-            [
-                "cps_form_state"
-            ],
-            [
                 "cps_settings_state"
             ],
             [
@@ -1206,8 +1151,7 @@
             ],
             [
                 "cps_settings_state"
-            ],
-            []
+            ]
         ],
         "z": "cps_tab",
         "x": 840,
@@ -1274,9 +1218,7 @@
                 "cps_cluster_view",
                 "cps_cnodes_view"
             ],
-            [
-                "cps_form_state"
-            ]
+            []
         ],
         "z": "cps_tab",
         "x": 1060,
@@ -1434,9 +1376,7 @@
             [
                 "cps_grids_view"
             ],
-            [
-                "cps_form_state"
-            ]
+            []
         ],
         "z": "cps_tab",
         "x": 1060,
@@ -1852,8 +1792,8 @@
         "width": "12",
         "height": "1",
         "order": 2,
-        "showTitle": true,
-        "className": "",
+        "showTitle": false,
+        "className": "cps-plain",
         "visible": "true",
         "disabled": "false",
         "groupType": "default"
@@ -1885,72 +1825,6 @@
         "visible": "true",
         "disabled": "false",
         "groupType": "default"
-    },
-    {
-        "id": "cps_form_view",
-        "type": "ui-template",
-        "group": "cps_g_form",
-        "page": "",
-        "ui": "",
-        "name": "experiment form",
-        "order": 1,
-        "width": "12",
-        "height": "0",
-        "head": "",
-        "format": "<template>\n  <div class=\"cps cps-form\">\n    <div class=\"cps-presets\">\n      <span class=\"lbl\">Ready-made:</span>\n      <button v-for=\"p in presets\" :key=\"p.label\" class=\"cps-runbtn\" :class=\"{sel: preset === p.label}\"\n              @click=\"usePreset(p)\" :title=\"p.hint\">{{ p.label }}</button>\n    </div>\n\n    <div class=\"cps-fgrid\">\n      <fieldset>\n        <legend>Experiment</legend>\n        <label>Name <input v-model=\"f.name\" maxlength=\"40\"></label>\n        <label>Grid\n          <select v-model=\"f.grid\" @change=\"loadGrid\">\n            <option v-for=\"g in grids\" :key=\"g.id\" :value=\"g.id\">{{ g.name }} ({{ g.buses }} buses)</option>\n          </select>\n        </label>\n        <label>Simulation\n          <select v-model=\"f.mode\" @change=\"fixEvent\">\n            <option value=\"qss\">Power flow every 0.5 s (quasi-steady state)</option>\n            <option value=\"dynamic\">Dynamic: generators, frequency, faults</option>\n          </select>\n        </label>\n        <label>Duration (s) <input type=\"number\" v-model.number=\"f.duration\" min=\"1\" max=\"120\"></label>\n        <label>GridPACK MPI ranks\n          <select v-model.number=\"f.mpi_np\">\n            <option v-for=\"n in rankChoices\" :key=\"n\" :value=\"n\">{{ n }}{{ n === cluster.default_np ? ' (default)' : '' }}</option>\n          </select>\n        </label>\n        <div class=\"hint\">{{ cluster.mpi_slots || '?' }} MPI slots {{ cluster.nodes > 0 ? 'on ' + cluster.nodes + ' nodes' : 'on this server' }}.\n          Small grids run fastest on 1 rank; more ranks help large grids.</div>\n      </fieldset>\n\n      <fieldset>\n        <legend>Grid event</legend>\n        <label>Event\n          <select v-model=\"f.event.type\" @change=\"fixEvent\">\n            <option value=\"none\">none</option>\n            <option value=\"avr_fault\">AVR fault (wrong generator voltage setpoint)</option>\n            <option v-if=\"f.mode === 'qss'\" value=\"load_step\">load step</option>\n            <option v-if=\"f.mode === 'dynamic'\" value=\"bus_fault\">three-phase bus fault</option>\n            <option v-if=\"f.mode === 'dynamic'\" value=\"line_trip\">line trip</option>\n            <option v-if=\"f.mode === 'dynamic'\" value=\"gen_trip\">generator trip</option>\n          </select>\n        </label>\n        <template v-if=\"f.event.type !== 'none'\">\n          <label v-if=\"f.event.type === 'line_trip'\">Line\n            <select v-model=\"lineKey\">\n              <option v-for=\"l in info.lines || []\" :key=\"l[0] + '-' + l[1]\" :value=\"l[0] + '-' + l[1]\">{{ l[0] }} – {{ l[1] }}</option>\n            </select>\n          </label>\n          <label v-else>{{ ['avr_fault', 'gen_trip'].includes(f.event.type) ? 'Generator bus' : 'Bus' }}\n            <select v-model.number=\"f.event.bus\">\n              <option v-for=\"b in eventBuses\" :key=\"b\" :value=\"b\">{{ b }}</option>\n            </select>\n          </label>\n          <label v-if=\"f.event.type === 'avr_fault'\">Faulty setpoint (pu) <input type=\"number\" step=\"0.01\" v-model.number=\"f.event.vset\"></label>\n          <label v-if=\"f.event.type === 'load_step'\">Load change (%) <input type=\"number\" v-model.number=\"f.event.pct\"></label>\n          <label v-if=\"f.event.type === 'bus_fault'\">Cleared after (s) <input type=\"number\" step=\"0.01\" v-model.number=\"f.event.duration\"></label>\n          <label>At time (s) <input type=\"number\" step=\"0.1\" v-model.number=\"f.event.t\"></label>\n        </template>\n      </fieldset>\n\n      <fieldset>\n        <legend>Cyber attack</legend>\n        <label>Attack\n          <select v-model=\"f.attack.type\">\n            <option value=\"none\">none</option>\n            <option value=\"fdi-simple\">false data injection, simple</option>\n            <option value=\"fdi-stealthy\">false data injection, stealthy</option>\n            <option value=\"delay\">delay PMU frames</option>\n            <option value=\"drop\">drop PMU frames</option>\n            <option value=\"replay\">replay PMU frames</option>\n            <option value=\"cmd-drop\">drop generator commands</option>\n            <option value=\"cmd-delay\">delay generator commands</option>\n            <option value=\"cmd-inject\">forge generator command</option>\n            <option value=\"coordinated\">forgery + stealthy FDI</option>\n          </select>\n        </label>\n        <template v-if=\"f.attack.type !== 'none'\">\n          <label>Target bus\n            <select v-model=\"f.attack.target\">\n              <option :value=\"null\">auto (replay: all PMUs; commands: nearest generator; FDI: highest voltage)</option>\n              <option v-for=\"b in attackBuses\" :key=\"b\" :value=\"b\">{{ b }}</option>\n            </select>\n          </label>\n          <label v-if=\"f.attack.type.startsWith('fdi')\">Voltage shown to the control center (pu)\n            <input type=\"number\" step=\"0.01\" v-model.number=\"f.attack.fake\" placeholder=\"auto\"></label>\n          <label v-if=\"['delay', 'cmd-delay'].includes(f.attack.type)\">Extra delay (ms) <input type=\"number\" v-model.number=\"f.attack.delay_ms\"></label>\n          <label v-if=\"f.attack.type === 'replay'\">Recording (s, blank = auto)\n            <input type=\"number\" min=\"0\" step=\"0.1\" v-model.number=\"f.attack.record_s\" placeholder=\"auto\"></label>\n          <label v-if=\"f.attack.type.startsWith('fdi')\">Ramp (s, 0 = step)\n            <input type=\"number\" min=\"0\" step=\"0.1\" v-model.number=\"f.attack.ramp_s\"></label>\n          <label v-if=\"['cmd-inject', 'coordinated'].includes(f.attack.type)\">Forged setpoint (pu)\n            <input type=\"number\" min=\"0.8\" max=\"1.2\" step=\"0.01\" v-model.number=\"f.attack.vset\"></label>\n          <label>From (s) <input type=\"number\" step=\"0.1\" v-model.number=\"f.attack.start\"></label>\n          <label>To (s) <input type=\"number\" step=\"0.1\" v-model.number=\"f.attack.end\"></label>\n        </template>\n      </fieldset>\n\n      <fieldset>\n        <legend>Network and control center</legend>\n        <label>Link latency (ms) <input type=\"number\" v-model.number=\"f.network.latency_ms\" min=\"0.1\"></label>\n        <label>Packet loss (%) <input type=\"number\" step=\"0.5\" v-model.number=\"lossPct\" min=\"0\" max=\"90\"></label>\n        <label>PDC wait (ms) <input type=\"number\" v-model.number=\"f.network.pdc_wait_ms\" min=\"1\"></label>\n        <label>PMU placement\n          <select v-model=\"f.pmu.placement\">\n            <option value=\"minimum\">minimum (fewest PMUs)</option>\n            <option value=\"redundant\">redundant (every bus seen twice)</option>\n          </select>\n        </label>\n        <label class=\"chk\"><input type=\"checkbox\" v-model=\"f.control.bdd\"> bad data detection</label>\n        <label class=\"chk\"><input type=\"checkbox\" v-model=\"f.control.voltage_control\"> voltage control</label>\n      </fieldset>\n    </div>\n\n    <div class=\"cps-factions\">\n      <button class=\"cps-go\" @click=\"run\" :disabled=\"busy || !f.grid\">{{ busy ? 'Sending…' : 'Run experiment' }}</button>\n      <button class=\"cps-runbtn\" @click=\"download\">Download as scenario file</button>\n      <a v-if=\"lastOk\" class=\"cps-link\" href=\"/dashboard/live\">Follow it on the Live page →</a>\n    </div>\n    <div v-if=\"result\" :class=\"result.ok ? 'cps-ok' : 'cps-err'\">{{ result.text }}</div>\n  </div>\n</template>\n\n<script>\nexport default {\n  data () {\n    const BASE = {\n      name: 'my-experiment', grid: 'ieee118', mode: 'qss', duration: 10, mpi_np: 1,\n      pmu: { placement: 'minimum' },\n      network: { latency_ms: 10, loss: 0, pdc_wait_ms: 20 },\n      event: { type: 'none', bus: null, to: null, vset: 1.12, pct: 20, duration: 0.1, t: 4 },\n      attack: { type: 'none', target: null, fake: null, start: 4, end: 9, delay_ms: 100, record_s: null, ramp_s: 0, vset: 1.12 },\n      control: { bdd: true, voltage_control: true }\n    }\n    const clone = (o) => JSON.parse(JSON.stringify(o))\n    const merge = (a, b) => { const o = clone(a); for (const k in b) o[k] = (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k])) ? { ...o[k], ...b[k] } : b[k]; return o }\n    const qss118 = { grid: 'ieee118', mode: 'qss', duration: 10, event: { type: 'avr_fault', bus: 49, vset: 1.12, t: 4 } }\n    const dyn39 = { grid: 'ieee39', mode: 'dynamic', duration: 15, attack: { type: 'none' } }\n    return {\n      base: BASE,\n      f: clone(BASE), grids: [], cluster: { mpi_slots: 1, default_np: 1, nodes: 0 }, info: {}, preset: '',\n      busy: false, result: null, lastOk: false, seen: 0, lineKey: '',\n      presets: [\n        { label: 'Attack detected (IEEE 118)', hint: 'AVR fault at generator 49 hidden by a simple false data injection; bad data detection finds it',\n          v: merge(qss118, { name: 'fdi-simple', attack: { type: 'fdi-simple', target: 49, fake: 1.02, start: 4, end: 9 } }) },\n        { label: 'Stealthy attack (IEEE 118)', hint: 'The attacker changes all channels consistently; not detected',\n          v: merge(qss118, { name: 'fdi-stealthy', attack: { type: 'fdi-stealthy', target: 49, fake: 1.02, start: 4, end: 9 } }) },\n        { label: 'Delay attack (IEEE 118)', hint: 'PMU frames around bus 49 delayed by 100 ms; they miss the PDC window',\n          v: merge(qss118, { name: 'delay-attack', attack: { type: 'delay', target: 49, delay_ms: 100, start: 4, end: 9 } }) },\n        { label: '5% packet loss (IEEE 118)', hint: 'Lossy links, no attack',\n          v: merge(qss118, { name: 'packet-loss', network: { loss: 0.05 }, attack: { type: 'none' } }) },\n        { label: 'Fault (dynamic, IEEE 39)', hint: 'Three-phase fault at bus 16, cleared after 0.1 s',\n          v: merge(dyn39, { name: 'fault-39', event: { type: 'bus_fault', bus: 16, duration: 0.1, t: 3 } }) },\n        { label: 'Generator trip (dynamic, IEEE 39)', hint: 'Generator 32 (650 MW) trips; frequency falls and recovers',\n          v: merge(dyn39, { name: 'gen-trip-39', event: { type: 'gen_trip', bus: 32, t: 3 } }) },\n        { label: 'AVR fault + control (dynamic, IEEE 39)', hint: 'Generator 30 setpoint jumps to 1.12 pu; the control center corrects it',\n          v: merge(dyn39, { name: 'avr-39', event: { type: 'avr_fault', bus: 30, vset: 1.12, t: 3 } }) }\n      ]\n    }\n  },\n  computed: {\n    rankChoices () {\n      const n = Math.max(1, this.cluster.mpi_slots || 1)\n      const out = []\n      for (let i = 1; i <= n; i = i < 4 ? i + 1 : i * 2) out.push(i)\n      if (!out.includes(n)) out.push(n)\n      return out\n    },\n    attackBuses () {\n      return this.f.attack.type.startsWith('cmd-') || this.f.attack.type === 'coordinated'\n        ? (this.info.gens || []) : (this.info.bus_ids || [])\n    },\n    eventBuses () {\n      return ['avr_fault', 'gen_trip'].includes(this.f.event.type) ? (this.info.gens || []) : (this.info.bus_ids || [])\n    },\n    lossPct: {\n      get () { return Math.round(this.f.network.loss * 1000) / 10 },\n      set (v) { this.f.network.loss = Math.min(0.9, Math.max(0, (Number(v) || 0) / 100)) }\n    }\n  },\n  watch: {\n    msg: { immediate: true, handler (m) { if (m && m.payload) this.take(m.payload) } },\n    lineKey (k) { const [a, b] = (k || '').split('-').map(Number); this.f.event.bus = a || null; this.f.event.to = b || null }\n  },\n  mounted () { this.send({ topic: 'init' }) },\n  methods: {\n    clone (o) { return JSON.parse(JSON.stringify(o)) },\n    merge (a, b) {\n      const o = this.clone(a)\n      for (const k in b) o[k] = (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k])) ? { ...o[k], ...b[k] } : b[k]\n      return o\n    },\n    take (s) {\n      if (s.grids) {\n        this.grids = s.grids\n        if (!this.grids.find(g => g.id === this.f.grid) && this.grids.length) { this.f.grid = this.grids[0].id }\n      }\n      if (s.cluster) {\n        const first = !this.cluster.loaded\n        this.cluster = { ...s.cluster, loaded: true }\n        if (first) this.f.mpi_np = Math.min(s.cluster.default_np || 1, s.cluster.mpi_slots || 1)\n      }\n      if (s.info && s.info.id === this.gridId(this.f.grid)) { this.info = s.info; this.fixEvent() }\n      if (!this.info.id && this.f.grid) this.loadGrid()\n      if (s.result && s.result.n !== this.seen) {\n        this.seen = s.result.n\n        if (this.busy) { this.result = s.result; this.lastOk = s.result.ok; this.busy = false }\n      }\n    },\n    gridId (g) { return g },\n    loadGrid () { this.info = {}; this.send({ topic: 'grid', payload: this.f.grid }) },\n    usePreset (p) {\n      this.preset = p.label\n      const g = this.f.grid\n      this.f = this.merge(this.merge(this.base, { mpi_np: this.f.mpi_np }), p.v)\n      if (this.f.grid !== g || !this.info.id) this.loadGrid(); else this.fixEvent()\n    },\n    fixEvent () {\n      const e = this.f.event\n      if (this.f.mode === 'dynamic' && e.type === 'load_step') e.type = 'none'\n      if (this.f.mode === 'qss' && ['bus_fault', 'line_trip', 'gen_trip'].includes(e.type)) e.type = 'none'\n      if (!this.info.id) return\n      if (e.type === 'line_trip') {\n        const ls = this.info.lines || []\n        const has = ls.find(l => l[0] === e.bus && l[1] === e.to)\n        const l = has || ls[0]\n        if (l) this.lineKey = l[0] + '-' + l[1]\n      } else if (e.type !== 'none' && !this.eventBuses.includes(e.bus)) {\n        e.bus = this.eventBuses[0] || null\n      }\n      if (this.f.attack.target !== null && !(this.info.bus_ids || []).includes(this.f.attack.target)) this.f.attack.target = null\n    },\n    scenario () {\n      const f = this.clone(this.f)\n      const ev = { type: f.event.type }\n      if (ev.type !== 'none') {\n        ev.bus = f.event.bus; ev.t = f.event.t\n        if (ev.type === 'avr_fault') ev.vset = f.event.vset\n        if (ev.type === 'load_step') ev.pct = f.event.pct\n        if (ev.type === 'bus_fault') ev.duration = f.event.duration\n        if (ev.type === 'line_trip') ev.to = f.event.to\n      }\n      const at = { type: f.attack.type }\n      if (at.type !== 'none') {\n        if (f.attack.target !== null) at.target = f.attack.target\n        if (at.type.startsWith('fdi') && f.attack.fake) at.fake = f.attack.fake\n        if (['delay', 'cmd-delay', 'cmd-drop'].includes(at.type)) at.delay_ms = f.attack.delay_ms\n        if (at.type === 'replay' && f.attack.record_s !== null && f.attack.record_s !== '') at.record_s = f.attack.record_s\n        if (at.type.startsWith('fdi')) at.ramp_s = f.attack.ramp_s\n        if (['cmd-inject', 'coordinated'].includes(at.type)) at.vset = f.attack.vset\n        at.start = f.attack.start; at.end = f.attack.end\n      }\n      return { name: (f.name || 'experiment').replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 40), grid: f.grid, mode: f.mode,\n               duration: f.duration, mpi_np: f.mpi_np, pmu: f.pmu, network: f.network, event: ev, attack: at, control: f.control }\n    },\n    run () {\n      this.busy = true; this.result = null; this.lastOk = false\n      this.send({ topic: 'run', payload: this.scenario() })\n      setTimeout(() => { if (this.busy) { this.busy = false; this.result = { ok: false, text: 'No answer from the experiment API' } } }, 30000)\n    },\n    download () {\n      const s = this.scenario()\n      const y = (o, ind) => Object.entries(o).map(([k, v]) => v && typeof v === 'object'\n        ? `${ind}${k}: {${Object.entries(v).map(([a, b]) => `${a}: ${b === null ? 'null' : b}`).join(', ')}}`\n        : `${ind}${k}: ${v}`).join('\\n')\n      const text = '# CPS testbed scenario, made on the dashboard. Upload it on the Experiments page.\\n' + y(s, '') + '\\n'\n      const a = document.createElement('a')\n      a.href = URL.createObjectURL(new Blob([text], { type: 'text/yaml' }))\n      a.download = s.name + '.yaml'\n      a.click()\n      setTimeout(() => URL.revokeObjectURL(a.href), 1000)\n    }\n  }\n}\n</script>\n",
-        "storeOutMessages": true,
-        "passthru": false,
-        "resendOnRefresh": true,
-        "templateScope": "local",
-        "className": "",
-        "wires": [
-            [
-                "cps_form_act"
-            ]
-        ],
-        "z": "cps_tab",
-        "x": 900,
-        "y": 1500
-    },
-    {
-        "id": "cps_form_act",
-        "type": "function",
-        "z": "cps_tab",
-        "name": "form -> API",
-        "func": "const cps = global.get('cps'); if (!cps) return null;\nif (msg.topic === 'init') return [[cps.api({cps: 'form_grids'}, 'GET', '/api/grids'), cps.api({cps: 'form_cluster'}, 'GET', '/api/cluster')]];\nif (msg.topic === 'grid') return cps.api({cps: 'form_grid'}, 'GET', '/api/grids/' + encodeURIComponent(msg.payload));\nif (msg.topic === 'run') return cps.api({cps: 'form_run'}, 'POST', '/api/scenarios',\n  {filename: 'dashboard form', content: JSON.stringify(msg.payload), encoding: 'text'});\nreturn null;",
-        "outputs": 1,
-        "timeout": 0,
-        "noerr": 0,
-        "initialize": "",
-        "finalize": "",
-        "libs": [],
-        "x": 1120,
-        "y": 1500,
-        "wires": [
-            [
-                "cps_http"
-            ]
-        ]
-    },
-    {
-        "id": "cps_form_state",
-        "type": "function",
-        "z": "cps_tab",
-        "name": "form state",
-        "func": "// one state object for the experiment form: grids, cluster, the chosen grid's buses and\n// lines, and the answer to the last run (one message, so updates cannot overtake each other)\nconst cps = global.get('cps');\nconst st = flow.get('form_state') || {};\nconst ok = msg.statusCode === 200;\nconst detail = () => { const d = msg.payload && msg.payload.detail; return typeof d === 'string' ? d : JSON.stringify(d || msg.payload || msg.statusCode); };\nswitch (msg.cps) {\n  case 'grids': case 'form_grids': {\n    if (!ok) return null;\n    const g = msg.payload.map(x => ({id: x.id, name: x.name, buses: x.buses}));\n    if (msg.cps === 'grids' && JSON.stringify(g) === JSON.stringify(st.grids)) return null;\n    st.grids = g; break;\n  }\n  case 'cluster': case 'form_cluster': {\n    if (!ok) return null;\n    const c = {mpi_slots: msg.payload.mpi_slots, default_np: msg.payload.default_np,\n               nodes: (msg.payload.nodes || []).filter(n => n.mpi_slots).length};\n    if (msg.cps === 'cluster' && JSON.stringify(c) === JSON.stringify(st.cluster)) return null;\n    st.cluster = c; break;\n  }\n  case 'form_grid':\n    if (!ok) { st.result = {n: ((st.result || {}).n || 0) + 1, ok: false, text: detail()}; break; }\n    st.info = {id: msg.payload.id, bus_ids: msg.payload.bus_ids, gens: msg.payload.gens, lines: msg.payload.lines};\n    break;\n  case 'form_run': {\n    const n = ((st.result || {}).n || 0) + 1;\n    if (!ok) { st.result = {n, ok: false, text: detail()}; break; }\n    const j = msg.payload;\n    st.result = {n, ok: true, text: 'Queued: ' + j.map(x => x.request.name + ' on ' + x.grid +\n      (x.request.solver === 'gridpack' ? ' with ' + x.request.mpi_np + ' MPI rank' + (x.request.mpi_np > 1 ? 's' : '') : '')).join(', ') +\n      '. It starts as soon as MPI slots are free; the queue is below.'};\n    break;\n  }\n  default: return null;\n}\nflow.set('form_state', st);\nreturn {payload: st};",
-        "outputs": 1,
-        "timeout": 0,
-        "noerr": 0,
-        "initialize": "",
-        "finalize": "",
-        "libs": [],
-        "x": 1340,
-        "y": 1500,
-        "wires": [
-            [
-                "cps_form_view"
-            ]
-        ]
     },
     {
         "id": "cps_cnodes_view",
@@ -2496,5 +2370,67 @@
         "x": 1060,
         "y": 1060,
         "wires": []
+    },
+    {
+        "id": "cps_form_view",
+        "type": "ui-template",
+        "group": "cps_g_form",
+        "page": "",
+        "ui": "",
+        "name": "experiment form and scenarios",
+        "order": 1,
+        "width": "12",
+        "height": "0",
+        "head": "",
+        "format": "<template><div ref=\"view\" class=\"cps cps-page\"><div class=\"cps-empty\">Loading …</div></div></template>\n<script>\n// the view itself is in node-red/public/ui/experiment.js, served at /branding/ui/\nexport default {\n  async mounted () {\n    if (!document.querySelector('link[data-cps]')) {\n      const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/branding/ui/views.css'; l.dataset.cps = '1'\n      document.head.append(l)\n    }\n    try {\n      const view = await import(new URL('/branding/ui/experiment.js', location.href).href)\n      if (!this.gone) this.stop = view.mount(this.$refs.view)\n    } catch (e) { if (this.$refs.view) this.$refs.view.textContent = 'This view could not be loaded: ' + e.message }\n  },\n  unmounted () { this.gone = true; if (this.stop) this.stop() }\n}\n</script>",
+        "storeOutMessages": true,
+        "passthru": false,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "className": "",
+        "wires": [
+            []
+        ],
+        "z": "cps_tab",
+        "x": 900,
+        "y": 1500
+    },
+    {
+        "id": "cps_g_health",
+        "type": "ui-group",
+        "name": "Health",
+        "page": "cps_page_cluster",
+        "width": "12",
+        "height": "1",
+        "order": 3,
+        "showTitle": false,
+        "className": "cps-plain",
+        "visible": "true",
+        "disabled": "false",
+        "groupType": "default"
+    },
+    {
+        "id": "cps_health_view",
+        "type": "ui-template",
+        "group": "cps_g_health",
+        "page": "",
+        "ui": "",
+        "name": "system health",
+        "order": 1,
+        "width": "12",
+        "height": "0",
+        "head": "",
+        "format": "<template><div ref=\"view\" class=\"cps cps-page\"><div class=\"cps-empty\">Loading …</div></div></template>\n<script>\n// the view itself is in node-red/public/ui/health.js, served at /branding/ui/\nexport default {\n  async mounted () {\n    if (!document.querySelector('link[data-cps]')) {\n      const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/branding/ui/views.css'; l.dataset.cps = '1'\n      document.head.append(l)\n    }\n    try {\n      const view = await import(new URL('/branding/ui/health.js', location.href).href)\n      if (!this.gone) this.stop = view.mount(this.$refs.view)\n    } catch (e) { if (this.$refs.view) this.$refs.view.textContent = 'This view could not be loaded: ' + e.message }\n  },\n  unmounted () { this.gone = true; if (this.stop) this.stop() }\n}\n</script>",
+        "storeOutMessages": true,
+        "passthru": false,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "className": "",
+        "wires": [
+            []
+        ],
+        "z": "cps_tab",
+        "x": 900,
+        "y": 540
     }
 ]

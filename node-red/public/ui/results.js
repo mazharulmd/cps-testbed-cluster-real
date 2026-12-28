@@ -5,6 +5,7 @@ import { chart, Sync } from './chart.js'
 import { timeline } from './timeline.js'
 import { gridView } from './grid.js'
 import { alarmPanel } from './alarms.js'
+import { studies } from './studies.js'
 
 export function runCharts (s, sync, events, xrange) {
   const bands = s.attack_windows || (s.attack_window ? [s.attack_window] : [])
@@ -75,7 +76,8 @@ export function mount (root) {
   const listBox = h('div'); const detail = h('div', { class: 'cps-stack' })
   let runs = []; let sig = ''; let alive = true; let token = 0; let search = mine.get('search') || ''
   let chosen = new Set(mine.get('compare') || []); let open = mine.get('run'); let newest = null
-  root.replaceChildren(section('Runs', listBox), detail)
+  const batch = studies()
+  root.replaceChildren(section('Runs', listBox), batch.el, detail)
 
   function list () {
     const words = search.toLowerCase().split(/\s+/).filter(Boolean)
@@ -213,6 +215,7 @@ export function mount (root) {
 
   async function refresh () {
     if (!alive) return
+    batch.refresh()
     try {
       const data = await api('/api/runs')
       if (!alive) return
