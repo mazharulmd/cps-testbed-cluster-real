@@ -10,13 +10,14 @@ from .dynamics import machine_data
 
 # ---------------------------------------------------------------- persistent MPI server
 PF_SERVER = os.environ.get("CPS_PF_SERVER", "/opt/cps/gridpack/bin/pf_server")
+# This GridPACK build reads qlim as int (PFAppModule::p_qlim), so use 1/0.
 SERVER_XML = """<?xml version="1.0" encoding="utf-8"?>
 <Configuration>
   <Powerflow>
     <networkConfiguration> {raw} </networkConfiguration>
     <maxIteration>50</maxIteration>
     <tolerance>1.0e-6</tolerance>
-    <qlim>false</qlim>
+    <qlim>{qlim}</qlim>
     <LinearSolver>
       <PETScOptions>
         -ksp_type preonly
@@ -107,14 +108,15 @@ class GridPackMPISolver(_MPIServer):
     sit on other cluster nodes (`hostfile`). The network is read and partitioned once; each
     solve() only sends the changed loads and generator setpoints to rank 0's stdin."""
 
-    def __init__(self, net, topo, workdir, np_=1, hostfile=None, log=None):
+    def __init__(self, net, topo, workdir, np_=1, hostfile=None, log=None, qlim=True):
+        self.qlim, self.last_qlim, self.released = qlim, {}, []
         self.net, self.topo, self.dir = net, topo, os.path.abspath(workdir)
         os.makedirs(self.dir, exist_ok=True)
         raw = os.path.join(self.dir, "case.raw")
         write_raw(raw, topo)
         xml = os.path.join(self.dir, "input.xml")
         with open(xml, "w") as fh:
-            fh.write(SERVER_XML.format(raw=raw))
+            fh.write(SERVER_XML.format(raw=raw, qlim=int(qlim)))
         # GridPACK only creates load records for buses with a non-zero load in the .raw file
         self.load_buses = [i for i, b in enumerate(topo["buses"]) if b["pd"] != 0 or b["qd"] != 0]
         # generator ids are numbered per bus in file order, as rawio writes them
@@ -127,8 +129,33 @@ class GridPackMPISolver(_MPIServer):
         self._start(PF_SERVER, xml, np_, hostfile, log or os.path.join(self.dir, "pf_server.log"))
 
     def solve(self, pd, qd, vset):
+        """Power flow for these loads (MW/MVAr) and generator setpoints.
+
+        GridPACK switches generators to their reactive limits but never back, so it can hold
+        a bus at a limit that no longer binds (Network.wrongly_limited; the buses are kept in
+        `released`). The step is then solved again with the setpoint of every limited
+        generator lowered or raised to the voltage it can really hold, which keeps GridPACK
+        from switching the wrong generators. If that does not help either, the result is
+        reported as not ok and the grid federate uses the built-in solver."""
+        V, ok = self._solve_once(pd, qd, vset)
+        self.released = self.net.wrongly_limited(V, vset, qd) if self.qlim and ok else []
+        if self.released:
+            first, iterations = self.last, self.iterations
+            W, _, ok = self.net.solve_pf(pd, qd, vset)
+            if ok:
+                held = {bus: float(abs(W[self.net.idx[bus]])) for bus in self.net.last_qlim}
+                V, ok = self._solve_once(pd, qd, {**vset, **held})
+                ok = ok and not self.net.wrongly_limited(V, vset, qd)
+                self.iterations = iterations + self.iterations
+                for key in ("t_apply", "t_solve"):     # the step took both solves
+                    if key in first and key in self.last:
+                        self.last[key] = str(float(first[key]) + float(self.last[key]))
+        self.last_qlim = self.net.q_limits_at(V, qd) if self.qlim and ok else {}
+        return V, 0, ok
+
+    def _solve_once(self, pd, qd, vset):
         lines = [f"LOAD {self.topo['buses'][i]['id']} {pd[i]:.6f} {qd[i]:.6f}" for i in self.load_buses]
-        lines += [f"VSET {bus} {gid} {vset.get(bus, vg):.6f}" for bus, gid, vg in self.gens]
+        lines += [f"VSET {bus} {gid} {vset.get(bus, vg):.10f}" for bus, gid, vg in self.gens]
         self._send(lines + ["SOLVE"])
         # the server answers with @@RESULT, one @@V line per bus, then @@END
         self.last = head = self._read_until("@@RESULT")
@@ -137,8 +164,7 @@ class GridPackMPISolver(_MPIServer):
         V = np.zeros(self.net.n, complex)
         for bus, vm, va in rows["@@V"]:
             V[self.net.idx[int(bus)]] = float(vm) * np.exp(1j * np.deg2rad(float(va)))
-        ok = head.get("ok") == "1" and len(rows["@@V"]) == self.net.n
-        return V, 0, ok
+        return V, head.get("ok") == "1" and len(rows["@@V"]) == self.net.n
 
 
 # ---------------------------------------------------------------- dynamic simulation
@@ -149,7 +175,7 @@ DSF_XML = """<?xml version="1.0" encoding="utf-8"?>
     <networkConfiguration> {raw} </networkConfiguration>
     <maxIteration>50</maxIteration>
     <tolerance>1.0e-8</tolerance>
-    <qlim>false</qlim>
+    <qlim>{qlim}</qlim>
     <LinearSolver>
       <PETScOptions>
         -ksp_type preonly
@@ -212,7 +238,7 @@ class GridPackDynamicSolver(_MPIServer):
     setpoints move the exciters' voltage references by the same amount."""
 
     def __init__(self, net, topo, workdir, grid_dir, duration, step, event=None, np_=1,
-                 hostfile=None, max_dt=0.005, log=None):
+                 hostfile=None, max_dt=0.005, log=None, qlim=True):
         self.net, self.topo, self.dir = net, topo, os.path.abspath(workdir)
         os.makedirs(self.dir, exist_ok=True)
         # integration step: the largest that fits a whole number of times into a grid step
@@ -232,7 +258,8 @@ class GridPackDynamicSolver(_MPIServer):
                 for b, g in self.gens]
         xml = os.path.join(self.dir, "input.xml")
         with open(xml, "w") as fh:
-            fh.write(DSF_XML.format(raw=raw, dyr=dyr_path, T=duration + 1.0, dt=f"{self.dt:.10g}",
+            fh.write(DSF_XML.format(raw=raw, qlim=int(qlim), dyr=dyr_path, T=duration + 1.0,
+                                    dt=f"{self.dt:.10g}",
                                     events="\n".join(dsf_events(event or {}, topo, self.dt)),
                                     observations="\n".join(obs)))
         self.vg0 = {}
@@ -242,7 +269,7 @@ class GridPackDynamicSolver(_MPIServer):
         self.pending = []
         # GridPACK reports the bus voltages after the first integration step; at t = 0 the
         # state is the initial power flow, which the testbed's own solver reproduces
-        self.V0, _, _ = net.solve_pf()
+        self.V0, _, _ = net.solve_pf(qlim=qlim)
         self.server = DSF_SERVER
         self._start(DSF_SERVER, xml, np_, hostfile, log or os.path.join(self.dir, "dsf_server.log"))
 

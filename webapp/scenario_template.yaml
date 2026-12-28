@@ -9,6 +9,7 @@ mode: qss                    # qss = GridPACK power flow every grid_step (quasi-
                              # dynamic = GridPACK dynamic simulation: generators, exciters and governors
                              # integrated every few ms, faults and trips, frequency (needs solver: gridpack)
 grid_step: 0.5               # qss: power flow interval (s); dynamic: default one PMU frame (1/rate)
+qlim: true                   # enforce reactive limits in QSS / initial dynamic power flow
 solver: gridpack             # gridpack (MPI on the cluster) or builtin (Python Newton-Raphson, qss only)
 mpi_np: 4                    # example; number of MPI ranks GridPACK runs on (default: the cluster setting)
 seed: 1                      # random seed for link delays, noise and losses
@@ -16,6 +17,8 @@ seed: 1                      # random seed for link delays, noise and losses
 pmu:
   placement: minimum         # minimum = fewest PMUs for full observability; redundant = every bus seen twice
   rate: 30                   # frames per second per PMU
+  noise_mag: 0.001           # relative magnitude noise std-dev (0..0.05)
+  noise_ang: 0.001           # angle noise std-dev in radians (0..0.05)
 
 network:                     # every PMU has its own link to the PDC
   latency_ms: 10             # mean one-way delay
@@ -36,18 +39,36 @@ event:                       # a disturbance in the grid
   t: 4                       # when it happens (s)
 
 attack:
-  type: fdi-simple           # example; none | fdi-simple | fdi-stealthy | delay | drop
-  target: 49                 # example; bus to hide (empty = highest-voltage bus)
+  type: fdi-simple           # example; none | fdi-simple | fdi-stealthy | delay | drop | replay
+                            #   | cmd-drop | cmd-delay | cmd-inject | coordinated
+  target: 49                 # example; FDI/drop/delay: bus to hide (empty = highest voltage)
+                            # replay: explicit bus = observing PMUs; null/omitted = ALL PMUs
+                            # cmd-*/coordinated: in-service generator bus; empty = nearest_generators
+                            # selection for the default FDI target
   fake: 1.02                 # example; voltage the attacker wants the control center to see (pu)
   start: 4                   # attack window (s)
   end: 9
-  delay_ms: 100              # delay attack only
+  delay_ms: 100              # delay/cmd-delay: extra network delay (ms)
+  record_s: 2               # example; replay: record noisy phasors in [start-record_s, start)
+                            # default min(start, end-start); > 0 and <= start; replay loops with
+                            # CURRENT frame index/time. No samples in a sub-frame window = no replay.
+  ramp_s: 0                 # fdi-simple/fdi-stealthy: seconds to full injection; 0 = original step
+  vset: 1.12                # cmd-inject/coordinated: forged setpoint, 0.8-1.2 pu
+                            # One UDP command at start, impersonating the CC via its source socket.
+                            # Normal generator link/delivery/logging; reason: attack: forged command.
+                            # CC keeps its own setpoint guess (known issue S2; WP4).
+                            # coordinated: stealthy FDI planned AFTER forged-setpoint power flow,
+                            # showing the pre-attack target voltage; adaptive ref when PMU is owned.
 
 control:
   bdd: true                  # chi-square bad data detection with removal of suspicious PMUs
   voltage_control: true      # send generator setpoint commands on voltage violations
+  telemetry_s: 2.0           # actual generator setpoints/Q via NS-3 UDP (seconds)
+  ack_timeout_s: null        # null = twice the expected maximum application round trip; positive override
   vmin: 0.94
   vmax: 1.08
+  se_sigma: null             # null = sqrt((noise_mag^2 + noise_ang^2)/2), 0.001 by default;
+                            # positive value overrides relative rectangular per-component std-dev
 
 # Several experiments in one file: the fields above are shared, each entry overrides them.
 # scenarios:

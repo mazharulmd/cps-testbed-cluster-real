@@ -17,6 +17,8 @@ class Strict(BaseModel):
 class Pmu(Strict):
     placement: Literal["minimum", "redundant"] = "minimum"
     rate: float = Field(30, ge=1, le=120)
+    noise_mag: float = Field(0.001, ge=0, le=0.05)
+    noise_ang: float = Field(0.001, ge=0, le=0.05)
 
 
 class NetworkCfg(Strict):
@@ -49,17 +51,27 @@ class Event(Strict):
 
 
 class Attack(Strict):
-    type: Literal["none", "fdi-simple", "fdi-stealthy", "delay", "drop"] = "none"
+    type: Literal["none", "fdi-simple", "fdi-stealthy", "delay", "drop", "replay",
+                  "cmd-drop", "cmd-delay", "cmd-inject", "coordinated"] = "none"
     target: Optional[int] = None
     fake: Optional[float] = Field(None, ge=0.5, le=1.5)
     start: float = Field(4, ge=0)
     end: float = Field(9, ge=0)
     delay_ms: float = Field(100, ge=0, le=5000)
+    record_s: Optional[float] = Field(None, gt=0)
+    ramp_s: float = Field(0, ge=0)
+    vset: float = Field(1.12, ge=0.8, le=1.2)
 
     @model_validator(mode="after")
     def _window(self):
         if self.type != "none" and self.end <= self.start:
             raise ValueError("attack end must be after attack start")
+        if self.record_s is not None and self.record_s > self.start:
+            raise ValueError("record_s must be <= attack start")
+        if self.type == "replay" and self.start == 0:
+            raise ValueError("replay record_s requires attack start > 0")
+        if self.type == "replay" and self.record_s is None:
+            self.record_s = min(self.start, self.end - self.start)
         return self
 
 
@@ -68,6 +80,9 @@ class Control(Strict):
     voltage_control: bool = True
     vmin: float = Field(0.94, ge=0.5, le=1.0)
     vmax: float = Field(1.08, ge=1.0, le=1.5)
+    se_sigma: Optional[float] = Field(None, gt=0, allow_inf_nan=False)
+    telemetry_s: float = Field(2.0, gt=0, allow_inf_nan=False)
+    ack_timeout_s: Optional[float] = Field(None, gt=0, allow_inf_nan=False)
 
 
 class Scenario(Strict):
@@ -84,6 +99,7 @@ class Scenario(Strict):
     event: Event = Event()
     attack: Attack = Attack()
     control: Control = Control()
+    qlim: bool = True
 
     @model_validator(mode="after")
     def _mode(self):
@@ -117,8 +133,12 @@ class Scenario(Strict):
             "jitter": self.network.jitter_ms, "loss": self.network.loss, "pdc_wait": self.network.pdc_wait_ms,
             "attack": self.attack.type, "target": self.attack.target, "fake": self.attack.fake,
             "attack_start": self.attack.start, "attack_end": self.attack.end, "attack_delay": self.attack.delay_ms,
+            "record_s": self.attack.record_s, "ramp_s": self.attack.ramp_s, "attack_vset": self.attack.vset,
             "bdd": "on" if self.control.bdd else "off", "control": "on" if self.control.voltage_control else "off",
             "vmin": self.control.vmin, "vmax": self.control.vmax, "event": ev, "seed": self.seed,
+            "noise_mag": self.pmu.noise_mag, "noise_ang": self.pmu.noise_ang,
+            "se_sigma": self.control.se_sigma, "qlim": self.qlim,
+            "telemetry_s": self.control.telemetry_s, "ack_timeout_s": self.control.ack_timeout_s,
         }
 
 

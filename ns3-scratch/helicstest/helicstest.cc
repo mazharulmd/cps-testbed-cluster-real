@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <complex>
+#include <cmath>
 #include <set>
 #include <vector>
 #include <map>
@@ -258,7 +259,11 @@ static std::vector<std::vector<cplx>> state;
 static bool haveState = false;
 static std::map<uint64_t, Buf> bufs;
 static std::map<std::pair<uint64_t, uint32_t>, Rec> recs;
-static json outSets = json::array(), outCmds = json::array();
+static json outSets = json::array(), outCmds = json::array(), outGenerators = json::array();
+static json generatorState = json::array();
+static std::map<uint32_t, Ptr<Socket>> genFeedbackSock;
+static double telemetryS = 2.0;
+static uint64_t telemetrySent = 0, telemetryDelivered = 0, acksSent = 0, acksDelivered = 0;
 static Ptr<NormalRandomVariable> noise;
 static Ptr<UniformRandomVariable> uni;
 static Ptr<Socket> ccCmdSock;
@@ -285,6 +290,12 @@ static std::map<uint32_t, std::vector<std::pair<uint32_t, cplx>>> atkCoef;
 static int64_t atkRefBus = -1;
 static uint32_t atkRefCh = 0;
 static double atkVFake = 0;
+static double atkRecordS = 0, atkRampS = 0, atkVset = 1.12;
+static std::set<uint32_t> atkGenBuses;
+// Noisy phasors only: each replay gets the current frame index/time at Sample().
+static std::map<uint32_t, std::vector<std::vector<cplx>>> atkRecording;
+static std::map<uint32_t, size_t> atkReplayPos;
+static uint64_t replayed = 0, cmdsDropped = 0, cmdsDelayed = 0, cmdsForged = 0;
 
 void
 Release (uint64_t k)
@@ -359,9 +370,11 @@ Sample (uint64_t k)
 {
   double t = k / rate;
   bool atkOn = atkType != "none" && t >= atkStart && t < atkEnd;
+  bool fdi = atkType == "fdi" || atkType == "coordinated";
+  double scale = atkRampS > 0 ? std::min (1.0, std::max (0.0, (t - atkStart) / atkRampS)) : 1.0;
   cplx c (0, 0);
   bool adaptive = false;
-  if (atkOn && atkType == "fdi" && atkRefBus >= 0)
+  if (atkOn && fdi && atkRefBus >= 0)
     for (size_t i = 0; i < pmus.size (); ++i)
       if (pmus[i].bus == uint32_t (atkRefBus) && atkRefCh < state[i].size ())
         {
@@ -376,7 +389,11 @@ Sample (uint64_t k)
       for (cplx &c : ph)
         c = std::polar (std::abs (c) * (1 + noiseMag * noise->GetValue ()),
                         std::arg (c) + noiseAng * noise->GetValue ());
+      if (atkType == "replay" && atkBuses.count (p.bus) && t >= atkStart - atkRecordS && t < atkStart)
+        atkRecording[p.bus].push_back (ph);
       bool attacked = atkOn && atkBuses.count (p.bus);
+      if (atkType == "replay" && atkRecording[p.bus].empty ())
+        attacked = false; // a sub-frame recording window may contain no samples
       double extraMs = 0;
       if (attacked)
         {
@@ -388,14 +405,20 @@ Sample (uint64_t k)
               stats[i].dropped++;
               continue;
             }
-          if (atkType == "fdi" && adaptive)
+          if (fdi && adaptive)
             for (auto &[ch, h] : atkCoef[p.bus])
               if (ch < ph.size ())
-                ph[ch] += h * c;
-          if (atkType == "fdi" && !adaptive)
+                ph[ch] += scale * h * c;
+          if (fdi && !adaptive)
             for (auto &[ch, d] : atkDeltas[p.bus])
               if (ch < ph.size ())
-                ph[ch] += d;
+                ph[ch] += scale * d;
+          if (atkType == "replay")
+            {
+              auto &recording = atkRecording[p.bus];
+              ph = recording[atkReplayPos[p.bus]++ % recording.size ()];
+              replayed++;
+            }
           if (atkType == "delay")
             extraMs = atkDelayMs;
         }
@@ -425,8 +448,58 @@ GenReceive (uint32_t bus, Ptr<Socket> socket)
     }
 }
 
+// Reverse generator traffic uses the same point-to-point links as commands.
+// Command attacks deliberately intercept only CC -> generator traffic.
 void
-SendCommand (json cmd)
+CcGeneratorReceive (Ptr<Socket> socket)
+{
+  Ptr<Packet> pkt;
+  while ((pkt = socket->Recv ()))
+    {
+      std::string s (pkt->GetSize (), '\0');
+      pkt->CopyData ((uint8_t *) s.data (), s.size ());
+      json packet = json::parse (s, nullptr, false);
+      if (packet.is_discarded ())
+        continue;
+      packet["delivered_t"] = Simulator::Now ().GetSeconds ();
+      if (packet.value ("type", std::string ()) == "telemetry")
+        telemetryDelivered++;
+      else if (packet.value ("type", std::string ()) == "ack")
+        acksDelivered++;
+      else
+        continue;
+      outGenerators.push_back (packet);
+    }
+}
+
+void
+SendGeneratorPacket (json packet)
+{
+  uint32_t bus = packet["gen_bus"].get<uint32_t> ();
+  if (!genFeedbackSock.count (bus))
+    return;
+  std::string s = packet.dump ();
+  genFeedbackSock[bus]->Send (Create<Packet> ((const uint8_t *) s.data (), s.size ()));
+  if (packet.value ("type", std::string ()) == "telemetry")
+    telemetrySent++;
+  else
+    acksSent++;
+}
+
+void
+SampleGenerators ()
+{
+  // Use the latest grid-reported setpoint/Q, with its original sample time.
+  for (auto packet : generatorState)
+    {
+      packet["type"] = "telemetry";
+      SendGeneratorPacket (packet);
+    }
+  Simulator::Schedule (Seconds (telemetryS), &SampleGenerators);
+}
+
+void
+TransmitCommand (json cmd)
 {
   uint32_t bus = cmd["gen_bus"].get<uint32_t> ();
   if (!genAddr.count (bus))
@@ -434,7 +507,47 @@ SendCommand (json cmd)
   std::string s = cmd.dump ();
   ccCmdSock->SendTo (Create<Packet> ((const uint8_t *) s.data (), s.size ()), 0,
                      InetSocketAddress (genAddr[bus], 5000));
+}
+
+void
+SendCommand (json cmd)
+{
+  uint32_t bus = cmd["gen_bus"].get<uint32_t> ();
+  if (!genAddr.count (bus))
+    return;
   cmdSent++;
+  double t = Simulator::Now ().GetSeconds ();
+  if (t >= atkStart && t < atkEnd && atkGenBuses.count (bus))
+    {
+      if (atkType == "cmd-drop")
+        {
+          cmdsDropped++;
+          return;
+        }
+      if (atkType == "cmd-delay")
+        {
+          cmdsDelayed++;
+          Simulator::Schedule (Seconds (atkDelayMs / 1000.0), &TransmitCommand, cmd);
+          return;
+        }
+    }
+  TransmitCommand (cmd);
+}
+
+void
+ForgeCommands ()
+{
+  // Attacker impersonates the CC using its source socket. The forged packet
+  // traverses the normal UDP generator link; cc/commands never contains it.
+  for (uint32_t bus : atkGenBuses)
+    {
+      if (!genAddr.count (bus))
+        continue;
+      json cmd = {{"id", "attack:forged:" + std::to_string (bus)}, {"gen_bus", bus},
+                  {"vset", atkVset}, {"issued_t", atkStart}, {"reason", "attack: forged command"}};
+      cmdsForged++;
+      SendCommand (cmd);
+    }
 }
 
 double
@@ -454,6 +567,8 @@ Run (const std::string &cfgPath)
   std::string outdir = cfg["outdir"];
   double duration = cfg.value ("duration", 10.0);
   rate = cfg.value ("rate", 30.0);
+  telemetryS = cfg.value ("telemetry_s", 2.0);
+  NS_ABORT_MSG_IF (!std::isfinite (telemetryS) || telemetryS <= 0, "telemetry_s must be finite and positive");
   pdcWaitS = cfg.value ("pdc_wait_ms", 20.0) / 1000.0;
   procMs = cfg.value ("proc_ms", 2.0);
   jitterMs = cfg.value ("jitter_ms", 2.0);
@@ -468,6 +583,11 @@ Run (const std::string &cfgPath)
   atkStart = atk.value ("start", 0.0);
   atkEnd = atk.value ("end", 0.0);
   atkDelayMs = atk.value ("delay_ms", 0.0);
+  atkRecordS = atk.value ("record_s", std::min (atkStart, atkEnd - atkStart));
+  atkRampS = atk.value ("ramp_s", 0.0);
+  atkVset = atk.value ("vset", 1.12);
+  for (auto &b : atk.value ("gen_targets", json::array ()))
+    atkGenBuses.insert (b.get<uint32_t> ());
   for (auto &b : atk.value ("targets", json::array ()))
     atkBuses.insert (b.get<uint32_t> ());
   json deltas = atk.value ("deltas", json::object ());
@@ -534,6 +654,10 @@ Run (const std::string &cfgPath)
       state.push_back (std::vector<cplx> (p.nch, cplx (0, 0)));
     }
 
+  Ptr<Socket> genRx = Socket::CreateSocket (cc.Get (0), UdpSocketFactory::GetTypeId ());
+  genRx->Bind (InetSocketAddress (Ipv4Address::GetAny (), 5001));
+  genRx->SetRecvCallback (MakeCallback (&CcGeneratorReceive));
+
   for (size_t g = 0; g < cfg["gens"].size (); ++g)
     {
       json &gc = cfg["gens"][g];
@@ -545,6 +669,10 @@ Run (const std::string &cfgPath)
       Ipv4InterfaceContainer ifc = addr.Assign (d);
       addr.NewNetwork ();
       genAddr[bus] = ifc.GetAddress (0);
+      Ptr<Socket> feedback = Socket::CreateSocket (genNodes.Get (g), UdpSocketFactory::GetTypeId ());
+      feedback->Bind ();
+      feedback->Connect (InetSocketAddress (ifc.GetAddress (1), 5001));
+      genFeedbackSock[bus] = feedback;
       Ptr<Socket> s = Socket::CreateSocket (genNodes.Get (g), UdpSocketFactory::GetTypeId ());
       s->Bind (InetSocketAddress (Ipv4Address::GetAny (), 5000));
       s->SetRecvCallback (MakeBoundCallback (&GenReceive, bus));
@@ -552,6 +680,8 @@ Run (const std::string &cfgPath)
   ccCmdSock = Socket::CreateSocket (cc.Get (0), UdpSocketFactory::GetTypeId ());
   ccCmdSock->Bind ();
   Ipv4GlobalRoutingHelper::PopulateRoutingTables ();
+  if (atkType == "cmd-inject" || atkType == "coordinated")
+    Simulator::Schedule (Seconds (atkStart), &ForgeCommands);
 
   // HELICS federation: grid measurements in, aligned PDC sets out; commands both ways
   helics::FederateInfo fi;
@@ -562,8 +692,10 @@ Run (const std::string &cfgPath)
   auto fed = std::make_shared<helics::ValueFederate> ("ns3_network", fi);
   auto subMeas = fed->registerSubscription ("grid/meas");
   auto subCmd = fed->registerSubscription ("cc/commands");
+  auto subGenerators = fed->registerSubscription ("grid/generators");
   auto pubSets = fed->registerGlobalPublication<std::string> ("ns3/pdc");
   auto pubCmd = fed->registerGlobalPublication<std::string> ("ns3/cmd_delivered");
+  auto pubGenerators = fed->registerGlobalPublication<std::string> ("ns3/generators");
   // what happens inside the network, for the dashboard's live view (no federate depends on it)
   auto pubStatus = fed->registerGlobalPublication<std::string> ("ns3/status");
   stats.assign (pmus.size (), Stat ());
@@ -574,7 +706,8 @@ Run (const std::string &cfgPath)
 
   // HELICS can report an input as updated again without a new publication, so the
   // last payload handled is remembered and repeats are ignored
-  std::string lastMeas, lastCmds;
+  std::string lastMeas, lastCmds, lastGenerators;
+  bool telemetryStarted = false;
   uint64_t K = uint64_t (std::llround (duration * rate));
   for (uint64_t k = 0; k <= K; ++k)
     {
@@ -589,6 +722,30 @@ Run (const std::string &cfgPath)
         {
           pubCmd.publish (outCmds.dump ());
           outCmds = json::array ();
+        }
+      if (!outGenerators.empty ())
+        {
+          pubGenerators.publish (outGenerators.dump ());
+          outGenerators = json::array ();
+        }
+      if (subGenerators.isUpdated () && subGenerators.getString () != lastGenerators)
+        {
+          lastGenerators = subGenerators.getString ();
+          json m = json::parse (lastGenerators, nullptr, false);
+          if (!m.is_discarded ())
+            {
+              generatorState = m.value ("generators", json::array ());
+              for (auto ack : m.value ("acks", json::array ()))
+                {
+                  ack["type"] = "ack";
+                  SendGeneratorPacket (ack);
+                }
+              if (!telemetryStarted && !generatorState.empty ())
+                {
+                  telemetryStarted = true;
+                  Simulator::ScheduleNow (&SampleGenerators);
+                }
+            }
         }
       if (subMeas.isUpdated () && subMeas.getString () != lastMeas)
         {
@@ -686,7 +843,15 @@ Run (const std::string &cfgPath)
                                   {"max", Percentile (lat, 1.0)}}},
                   {"per_pmu_delivery", per},
                   {"commands_sent", cmdSent},
-                  {"commands_delivered", cmdDelivered}};
+                  {"commands_delivered", cmdDelivered},
+                  {"replayed", replayed},
+                  {"cmds_dropped", cmdsDropped},
+                  {"cmds_delayed", cmdsDelayed},
+                  {"cmds_forged", cmdsForged},
+                  {"telemetry_sent", telemetrySent},
+                  {"telemetry_delivered", telemetryDelivered},
+                  {"acks_sent", acksSent},
+                  {"acks_delivered", acksDelivered}};
   std::ofstream(outdir + "/ns3_summary.json") << summary.dump (2);
   std::cout << "[NS3] done: " << counts["delivered"] << "/" << total << " frames delivered" << std::endl;
   Simulator::Destroy ();
