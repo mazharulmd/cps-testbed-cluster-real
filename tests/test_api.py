@@ -3,6 +3,7 @@ import importlib
 import io
 import json
 import sys
+import time
 import zipfile
 
 import pytest
@@ -121,7 +122,12 @@ def test_study(api):
     assert r.status_code == 200 and r.json()["runs"] == 6
     sid = r.json()["id"]
     path = app.study_path(sid)
-    study = json.load(open(path))
+    for _ in range(200):                        # the (empty) jobs end in other threads, which note it in this file
+        with app.file_lock:
+            study = json.load(open(path))
+        if not {c["status"] for c in study["cells"]} & {"queued", "running"}:
+            break
+        time.sleep(0.05)
     assert [c["seed"] for c in study["cells"]] == [1, 2, 3, 1, 2, 3]
     # two finished runs for the first value
     for c, violation in zip(study["cells"][:2], (1.0, 3.0)):
@@ -132,7 +138,8 @@ def test_study(api):
         s["grid"]["true_violation_time_s"] = violation
         (folder / "summary.json").write_text(json.dumps(s))
         c.update(run_id=run_id, status="done")
-    app.write_json(path, study)
+    with app.file_lock:
+        app.write_json(path, study)
     rows = client.get(f"/api/studies/{sid}").json()["rows"]
     m = rows[0]["measures"]["violation_s"]
     assert m["mean"] == 2 and m["n"] == 2 and m["ci"] == pytest.approx(12.706, abs=0.01)      # t(1 degree of freedom) * sd / sqrt(2)
