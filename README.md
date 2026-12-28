@@ -278,11 +278,11 @@ documentation/   complete guide (PDF/DOCX), runbook, guides and references
 
 ## Documentation
 
-- **[System Description, Installation and User Guide](documentation/CPS_Testbed_Cluster_Description_Installation_User_Guide.pdf)** (PDF, 38 pages; editable [DOCX](documentation/CPS_Testbed_Cluster_Description_Installation_User_Guide.docx)): the complete guide to the testbed
+- **[System Description, Installation and User Guide](documentation/CPS_Testbed_Cluster_Description_Installation_User_Guide.pdf)** (PDF, 51 pages; editable [DOCX](documentation/CPS_Testbed_Cluster_Description_Installation_User_Guide.docx)): the complete guide to the testbed
   - why the testbed is needed and the key concepts (PMU, PDC, state estimation, bad data detection, false data injection, MPI, HELICS)
   - architecture: the closed loop, HELICS messages, single server and cluster, the GridPACK MPI servers `pf_server` and `dsf_server`
   - installation (native Ubuntu 24.04 and Docker), logins and services, and setting up a cluster
-  - the dashboard page by page with screenshots: Experiments, Cluster, Live, Inside, Results, the IEEE 14 console, the Node-RED editor, the API and command line
+  - the dashboard page by page with screenshots: Guide, Experiments, Builder, Live, Inside, Results, PMU Monitor, Cluster, the IEEE 14 console, the Node-RED editor, the API and command line
   - output files, validation results (IEEE 118 on the cluster, 2000-bus Texas grid, GridPACK accuracy and MPI times, dynamic simulation), sizing, limitations and troubleshooting
 - [documentation/RUNBOOK.md](documentation/RUNBOOK.md): step by step: install, first run with the IEEE 14 demo ([scenarios/demo-ieee14.yaml](scenarios/demo-ieee14.yaml)), results, cluster nodes, troubleshooting
 - [documentation/architecture.md](documentation/architecture.md): the parts, how one step works, where the code is, how to add an attack
