@@ -291,6 +291,8 @@ struct Attack
   double start = 0, end = 0, delayMs = 0, recordS = 0, rampS = 0, vset = 1.12;
   double angle = 0, drift = 0;                       // GPS spoofing: rad, rad/s
   double dropRate = 1, periodS = 0, burstS = 0;      // dropout: share of the frames, bursts
+  double bias = 0, extraNoise = 0;                   // sensor faults (relative)
+  std::map<uint32_t, std::vector<cplx>> stuck;       // sensor-stuck: the first frame of the window
   std::set<uint32_t> buses, genBuses;                // target PMUs and generators
   std::map<uint32_t, std::vector<std::pair<uint32_t, cplx>>> deltas;
   // adaptive FDI: sensitivities h per channel; c is recomputed from the target's voltage
@@ -450,6 +452,21 @@ Sample (uint64_t k)
               cplx turn = std::polar (1.0, a.angle + a.drift * (t - a.start));
               for (cplx &c : ph)
                 c *= turn;
+            }
+          else if (a.type == "sensor-bias")
+            {
+              for (cplx &c : ph)
+                c *= 1 + a.bias;
+            }
+          else if (a.type == "sensor-stuck")
+            ph = a.stuck.try_emplace (p.bus, ph).first->second;
+          else if (a.type == "sensor-noise")
+            {
+              for (cplx &c : ph)
+                {
+                  double m = attackNoise->GetValue (), g = attackNoise->GetValue ();
+                  c *= std::polar (std::max (0.0, 1 + a.extraNoise * m), a.extraNoise * g);
+                }
             }
           else if (a.type == "delay")
             extraMs += a.delayMs;
@@ -624,6 +641,8 @@ ParseAttack (const json &atk)
   a.dropRate = atk.value ("drop_rate", 1.0);
   a.periodS = atk.value ("period_s", 0.0);
   a.burstS = atk.value ("burst_s", 0.5);
+  a.bias = atk.value ("bias", 0.0);
+  a.extraNoise = atk.value ("noise", 0.0);
   a.angle = atk.value ("angle_deg", 0.0) * M_PI / 180;
   a.drift = atk.value ("drift_deg_s", 0.0) * M_PI / 180;
   for (auto &b : atk.value ("gen_targets", json::array ()))

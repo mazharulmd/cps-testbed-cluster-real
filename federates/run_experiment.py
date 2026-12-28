@@ -35,7 +35,9 @@ ATTACK_FIELDS = {"type": "attack", "target": "target", "fake": "fake", "start": 
                  "pmus": "attack_pmus",
                  "drop_rate": "drop_rate",
                  "period_s": "drop_period",
-                 "burst_s": "drop_burst"}
+                 "burst_s": "drop_burst",
+                 "bias": "sensor_bias",
+                 "noise": "sensor_noise"}
 ATTACK_DEFAULTS = {"attack": "none", "target": None, "fake": None, "attack_start": 3.0, "attack_end": 8.0,
                    "attack_delay": 100.0, "record_s": None, "ramp_s": 0.0, "attack_vset": 1.12,
                    "attack_angle": 5.0,
@@ -43,13 +45,19 @@ ATTACK_DEFAULTS = {"attack": "none", "target": None, "fake": None, "attack_start
                    "attack_pmus": None,
                    "drop_rate": 1.0,
                    "drop_period": 0.0,
-                   "drop_burst": 0.5}
+                   "drop_burst": 0.5,
+                   "sensor_bias": 0.02,
+                   "sensor_noise": 0.01}
 ATTACKS = ["none", "fdi-simple", "fdi-stealthy", "drop", "delay", "replay", "cmd-drop", "cmd-delay", "cmd-inject",
            "coordinated",
-           "gps-spoof"]
+           "gps-spoof",
+           "sensor-bias",
+           "sensor-stuck",
+           "sensor-noise"]
 
 # attacks on the measurements of chosen PMUs
-PMU_ATTACKS = ("drop", "delay", "replay", "gps-spoof")
+PMU_ATTACKS = ("drop", "delay", "replay", "gps-spoof",
+               "sensor-bias", "sensor-stuck", "sensor-noise")     # sensor-*: faults, not attacks
 
 
 def pmu_list(text):
@@ -118,6 +126,8 @@ def parse_args(argv=None):
     a.add_argument("--drop-rate", type=float, default=1.0, help="drop: share of the frames lost, 0-1 (random)")
     a.add_argument("--drop-period", type=float, default=0.0, help="drop: repeat in bursts with this period (s; 0 = continuous)")
     a.add_argument("--drop-burst", type=float, default=0.5, help="drop: length of each burst (s)")
+    a.add_argument("--sensor-bias", type=float, default=0.02, help="sensor-bias: relative magnitude error of the PMU")
+    a.add_argument("--sensor-noise", type=float, default=0.01, help="sensor-noise: extra relative noise std-dev")
     a.add_argument("--bdd", default="on", choices=["on", "off"], help="chi-square bad data detection")
     a.add_argument("--control", default="on", choices=["on", "off"])
     a.add_argument("--telemetry-s", type=float, default=2.0, help="generator setpoint telemetry interval (s; default 2)")
@@ -273,6 +283,12 @@ def build_attack(args, layout, V0, event):
                       sorted(pm["bus"] for pm in layout.pmus),
                       "record_s": record_s if record_s is not None else
                       min(args.attack_start, args.attack_end - args.attack_start)}
+        elif args.attack.startswith("sensor-"):
+            one = obs if chosen else [target] if target in obs else obs[:1]
+            attack = {"type": args.attack, "targets": one}
+            if args.attack != "sensor-stuck":
+                kind = args.attack.split("-")[1]
+                attack[kind] = getattr(args, f"sensor_{kind}")
         elif args.attack == "gps-spoof":
             # one receiver is spoofed: the PMU at the target, or the first one that sees it
             one = obs if chosen else [target] if target in obs else obs[:1]

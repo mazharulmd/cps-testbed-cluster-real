@@ -41,6 +41,7 @@ event:                       # a disturbance in the grid
 attack:
   type: fdi-simple           # example; none | fdi-simple | fdi-stealthy | delay | drop | replay
                             #   | cmd-drop | cmd-delay | cmd-inject | coordinated | gps-spoof
+                            # sensor faults (no attacker): sensor-bias | sensor-stuck | sensor-noise
   target: 49                 # example; FDI/drop/delay: bus to hide (empty = highest voltage)
                             # replay: explicit bus = observing PMUs; null/omitted = ALL PMUs
                             # cmd-*/coordinated: in-service generator bus; empty = nearest_generators
@@ -57,6 +58,8 @@ attack:
   drop_rate: 1              # drop: share of the frames lost; below 1 = random dropout
   period_s: 0               # drop: > 0 = intermittent, a burst of burst_s seconds every period_s
   burst_s: 0.5
+  bias: 0.02                # sensor-bias: relative magnitude error of one PMU (as gps-spoof)
+  noise: 0.01               # sensor-noise: extra relative noise; sensor-stuck repeats its first frame
   angle_deg: 5              # gps-spoof: phase angle error of the PMU at the start (one PMU: the one at
   drift_deg_s: 0            # the target, or the first that sees it), and its growth per second;
                             # 1 degree = 46 microseconds at 60 Hz. Magnitudes stay correct.

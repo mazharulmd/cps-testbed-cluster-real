@@ -81,6 +81,8 @@ class RunRequest(BaseModel):
     record_s: Optional[float] = Field(None, gt=0)
     ramp_s: float = Field(0, ge=0)
     attack_vset: float = Field(1.12, ge=0.8, le=1.2)
+    sensor_noise: float = Field(0.01, gt=0, le=0.5)                # sensor-noise
+    sensor_bias: float = Field(0.02, ge=-0.5, le=0.5)              # sensor-bias
     drop_burst: float = Field(0.5, gt=0, le=60)               # drop: bursts
     drop_period: float = Field(0, ge=0, le=60)                # drop: bursts
     drop_rate: float = Field(1, gt=0, le=1)                # drop
@@ -109,6 +111,8 @@ class RunRequest(BaseModel):
         attack = scen.Attack(type=self.attack, target=self.target, fake=self.fake,
                             start=self.attack_start, end=self.attack_end, delay_ms=self.attack_delay,
                             record_s=self.record_s, ramp_s=self.ramp_s, vset=self.attack_vset,
+                            noise=self.sensor_noise,
+                            bias=self.sensor_bias,
                             burst_s=self.drop_burst,
                             period_s=self.drop_period,
                             drop_rate=self.drop_rate,
