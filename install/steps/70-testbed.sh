@@ -9,6 +9,8 @@ mkdir -p "$PREFIX/testbed"
 rsync -a --delete --exclude .git --exclude __pycache__ \
   "$src/cases" "$src/federates" "$src/webapp" "$src/tools" "$src/gridpack" "$src/legacy" \
   "$src/ns3-scratch" "$src/install" "$src/docker" "$src/requirements.txt" "$PREFIX/testbed/"
+# the installed copy has no git history; runs record this version in provenance.json
+python3 "$src/federates/cpslib/provenance.py" "$src" > "$PREFIX/testbed/VERSION.json"
 
 # NS-3 network federate
 rm -rf "$PREFIX/ns-3/scratch/helicstest"

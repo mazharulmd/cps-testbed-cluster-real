@@ -19,7 +19,8 @@ from cpslib.pmu import PmuLayout
 from cpslib.attack import plan_fdi
 from cpslib.estimation import sigma_from_polar_noise
 from cpslib.control import nearest_generators, default_ack_timeout, command_summary
-from cpslib import cluster
+from cpslib import cluster, provenance
+from cpslib.gridpack import PF_SERVER, DSF_SERVER
 
 CASES_DIR = os.environ.get("CPS_CASES", os.path.join(HERE, "..", "cases"))
 NS3_BIN = os.environ.get("CPS_NS3_BIN", "/opt/cps/ns-3/helicstest")
@@ -338,7 +339,7 @@ def read_csv(path):
 def analyze(run_dir, meta, codes, wall):
     args = meta["args"]
     s = {"name": args["name"], "case": meta["grid_name"], "exit_codes": codes, "wall_time_s": round(wall, 1),
-         "cluster": meta["cluster"]}
+         "cluster": meta["cluster"], "testbed": meta.get("testbed")}
     ns3 = json.load(open(os.path.join(run_dir, "ns3_summary.json")))
     s["network"] = ns3
     truth = read_csv(os.path.join(run_dir, "grid_truth.csv"))
@@ -469,6 +470,15 @@ def main(argv=None):
     if down:
         print(f"[RUN] not reachable, left out of this run: {', '.join(down)}", flush=True)
     meta = build_configs(args, run_dir, cl, port)
+    grid_files = case_dir(args)
+    origin = provenance.record(
+        sys.argv[1:] if argv is None else argv,
+        {"pf_server": PF_SERVER, "dsf_server": DSF_SERVER, "ns3_federate": NS3_BIN, "helics_broker": cluster.HELICS_BROKER},
+        {f: os.path.join(grid_files, f) for f in ("topology.json", "dynamics.dyr")
+         if os.path.exists(os.path.join(grid_files, f))})
+    with open(os.path.join(run_dir, "provenance.json"), "w") as fh:
+        json.dump(origin, fh, indent=1)
+    meta["testbed"] = origin["testbed"]
     print(f"[RUN] {run_id}: {meta['grid_name']}, {args.mode}, {len(meta['pmus'])} PMUs, attack={args.attack}, "
           f"GridPACK MPI ranks={args.mpi_np}, HELICS port {port}", flush=True)
     codes, wall = run_federation(run_dir, cl, port)

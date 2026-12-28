@@ -1,10 +1,43 @@
 # Python packages for the federates, the experiment API and the tools
-# (installed into /opt/cps/venv by install/steps/50-python.sh)
+# (installed into /opt/cps/venv by install/steps/50-python.sh).
+# Exact versions, so that two installations give the same results; these are the versions the
+# published results were measured with (Python 3.12).
 helics==3.6.1
-numpy>=1.26
-scipy>=1.11
-fastapi>=0.110
-uvicorn[standard]>=0.29
-python-multipart>=0.0.9
-pyyaml>=6.0
-matplotlib>=3.8
+fastapi==0.169.1
+matplotlib==3.11.2
+numpy==2.5.5
+pydantic==2.14.4
+python-multipart==0.0.37
+PyYAML==6.0.5
+scipy==1.18.1
+uvicorn[standard]==0.58.0
+
+# pulled in by the packages above
+annotated-doc==0.0.7
+annotated-types==0.9.0
+anyio==4.16.0
+cffi==2.1.1
+click==8.5.1
+contourpy==1.4.0
+cycler==0.12.1
+fonttools==4.69.1
+h11==0.16.0
+httptools==0.9.0
+idna==3.22
+kiwisolver==1.5.1
+opentelemetry-api==1.46.2
+packaging==26.4
+pillow==13.0.0
+pycparser==3.12
+pydantic_core==2.50.5
+pyparsing==3.3.4
+python-dateutil==4.0.0
+python-dotenv==1.2.5
+starlette==1.11.2
+strip-hints==0.2.0
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+tzdata==2026.6
+uvloop==0.24.0
+watchfiles==1.3.0
+websockets==17.4
