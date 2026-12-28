@@ -308,7 +308,7 @@ struct Attack
   bool fdi () const { return type == "fdi" || type == "coordinated"; }
 };
 static std::vector<Attack> attacks;
-static uint64_t replayed = 0, cmdsDropped = 0, cmdsDelayed = 0, cmdsForged = 0;
+static uint64_t replayed = 0, cmdsDropped = 0, cmdsDelayed = 0, cmdsForged = 0, feedbackDropped = 0, feedbackFalsified = 0;
 
 void
 Release (uint64_t k)
@@ -540,6 +540,22 @@ SendGeneratorPacket (json packet)
   uint32_t bus = packet["gen_bus"].get<uint32_t> ();
   if (!genFeedbackSock.count (bus))
     return;
+  double t = Simulator::Now ().GetSeconds ();
+  for (const Attack &a : attacks)
+    {
+      if (!a.active (t) || !a.genBuses.count (bus))
+        continue;
+      if (a.type == "fb-drop")
+        {
+          feedbackDropped++;
+          return;
+        }
+      if (a.type == "fb-fake") // the control center believes this setpoint
+        {
+          packet["vset"] = a.vset;
+          feedbackFalsified++;
+        }
+    }
   std::string s = packet.dump ();
   genFeedbackSock[bus]->Send (Create<Packet> ((const uint8_t *) s.data (), s.size ()));
   if (packet.value ("type", std::string ()) == "telemetry")
@@ -947,6 +963,8 @@ Run (const std::string &cfgPath)
                   {"cmds_dropped", cmdsDropped},
                   {"cmds_delayed", cmdsDelayed},
                   {"cmds_forged", cmdsForged},
+                  {"feedback_dropped", feedbackDropped},
+                  {"feedback_falsified", feedbackFalsified},
                   {"telemetry_sent", telemetrySent},
                   {"telemetry_delivered", telemetryDelivered},
                   {"acks_sent", acksSent},

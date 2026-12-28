@@ -69,7 +69,9 @@ AttackType = Literal["none", "fdi-simple", "fdi-stealthy", "delay", "drop", "rep
                      "gps-spoof",
                      "sensor-bias",
                      "sensor-stuck",
-                     "sensor-noise"]
+                     "sensor-noise",
+                     "fb-fake",
+                     "fb-drop"]
 
 
 class Attack(Strict):

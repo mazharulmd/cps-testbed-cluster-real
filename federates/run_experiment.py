@@ -53,7 +53,9 @@ ATTACKS = ["none", "fdi-simple", "fdi-stealthy", "drop", "delay", "replay", "cmd
            "gps-spoof",
            "sensor-bias",
            "sensor-stuck",
-           "sensor-noise"]
+           "sensor-noise",
+           "fb-fake",
+           "fb-drop"]
 
 # attacks on the measurements of chosen PMUs
 PMU_ATTACKS = ("drop", "delay", "replay", "gps-spoof",
@@ -240,7 +242,7 @@ def build_attack(args, layout, V0, event):
         vset, pd, qd = operating_point(net, events)
         V_plan, _, _ = net.solve_pf(pd, qd, vset=vset, qlim=qlim)
     target = args.target or net.bus_ids[int(np.argmax(np.abs(V_plan)))]
-    if args.attack.startswith("cmd-") or args.attack == "coordinated":
+    if args.attack.startswith(("cmd-", "fb-")) or args.attack == "coordinated":
         gens = {g["bus"] for g in net.gens if g["status"]}
         if args.target is None:
             target = nearest_generators(net, gens).get(target)
@@ -294,11 +296,11 @@ def build_attack(args, layout, V0, event):
             one = obs if chosen else [target] if target in obs else obs[:1]
             attack = {"type": "gps-spoof", "targets": one, "angle_deg": args.attack_angle,
                       "drift_deg_s": args.attack_drift}
-    elif args.attack.startswith("cmd-") or args.attack == "coordinated":
+    elif args.attack.startswith(("cmd-", "fb-")) or args.attack == "coordinated":
         attack = {"type": args.attack, "targets": [], "gen_targets": [target]}
         if args.attack in ("cmd-drop", "cmd-delay"):
             attack["delay_ms"] = args.attack_delay
-        else:
+        elif args.attack != "fb-drop":
             attack["vset"] = forged
         if args.attack == "coordinated":
             # Use only events already in effect before the forgery. The forged
@@ -543,13 +545,14 @@ def analyze(run_dir, meta, codes, wall):
                     "target_true_v_mean": round(float(np.mean(true)), 4) if true else None,
                     "target_seen_v_mean": round(float(np.mean(seen)), 4) if seen else None})
     atk.update(forged_commands=ns3.get("cmds_forged", 0), commands_dropped=ns3.get("cmds_dropped", 0),
-               commands_delayed=ns3.get("cmds_delayed", 0), replayed_frames=ns3.get("replayed", 0))
+               commands_delayed=ns3.get("cmds_delayed", 0), replayed_frames=ns3.get("replayed", 0),
+               feedback_falsified=ns3.get("feedback_falsified", 0), feedback_dropped=ns3.get("feedback_dropped", 0))
     if args["attack"] == "replay":
         atk.update(replay_scope="chosen_pmus" if args.get("attack_pmus") else "all_pmus" if args["target"] is None else "target_bus_observers",
                    record_s=attack_cfg["record_s"])
     if args["attack"].startswith("fdi"):
         atk["ramp_s"] = args.get("ramp_s", 0)
-    if args["attack"].startswith("cmd-") or args["attack"] == "coordinated":
+    if args["attack"].startswith(("cmd-", "fb-")) or args["attack"] == "coordinated":
         atk["generator_targets"] = attack_cfg["gen_targets"]
     if args["attack"] in ("cmd-inject", "coordinated"):
         atk.update(vset=attack_cfg["vset"], forged_source="impersonated CC socket over generator UDP link")

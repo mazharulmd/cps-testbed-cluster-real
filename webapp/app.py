@@ -290,7 +290,7 @@ def queue_run(req: RunRequest, source=None):
         if target is not None and target not in buses:
             raise HTTPException(422, f"target bus {target} is not in {label} "
                                      f"(buses {min(buses)}-{max(buses)})")
-        if (attack.startswith("cmd-") or attack == "coordinated") and target is not None and target not in gens:
+        if (attack.startswith(("cmd-", "fb-")) or attack == "coordinated") and target is not None and target not in gens:
             raise HTTPException(422, f"attack '{attack}' needs a generator bus; target {target} is not a generator bus in {label}")
     for event in [e for e in [req.event] + req.also_event if e != "none"]:
         kind, bus = event.split(":")[:2]

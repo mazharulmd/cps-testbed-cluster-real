@@ -41,6 +41,7 @@ event:                       # a disturbance in the grid
 attack:
   type: fdi-simple           # example; none | fdi-simple | fdi-stealthy | delay | drop | replay
                             #   | cmd-drop | cmd-delay | cmd-inject | coordinated | gps-spoof
+                            #   | fb-fake | fb-drop (generator telemetry and acknowledgements)
                             # sensor faults (no attacker): sensor-bias | sensor-stuck | sensor-noise
   target: 49                 # example; FDI/drop/delay: bus to hide (empty = highest voltage)
                             # replay: explicit bus = observing PMUs; null/omitted = ALL PMUs
@@ -64,7 +65,8 @@ attack:
   drift_deg_s: 0            # the target, or the first that sees it), and its growth per second;
                             # 1 degree = 46 microseconds at 60 Hz. Magnitudes stay correct.
   ramp_s: 0                 # fdi-simple/fdi-stealthy: seconds to full injection; 0 = original step
-  vset: 1.12                # cmd-inject/coordinated: forged setpoint, 0.8-1.2 pu
+  vset: 1.12                # fb-fake: setpoint reported to the control center instead of the real one
+                            # cmd-inject/coordinated: forged setpoint, 0.8-1.2 pu
                             # One UDP command at start, impersonating the CC via its source socket.
                             # Normal generator link/delivery/logging; reason: attack: forged command.
                             # CC keeps its own setpoint guess (known issue S2; WP4).
