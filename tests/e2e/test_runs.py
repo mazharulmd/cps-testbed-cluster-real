@@ -20,7 +20,8 @@ pytestmark = pytest.mark.skipif(os.environ.get("CPS_E2E") != "1", reason="set CP
 
 ROOT = Path(__file__).resolve().parents[2]
 PYTHON = os.environ.get("CPS_E2E_PYTHON", "/opt/cps/venv/bin/python")
-BASE_PORT = int(os.environ.get("CPS_E2E_PORT", "36000"))
+# below the range from which Linux takes ports for outgoing connections (32768 and up)
+BASE_PORT = int(os.environ.get("CPS_E2E_PORT", "28000"))
 
 AVR = "--case 118 --duration 8 --event avr:49:1.12:2 --no-qlim"
 FDI = "--target 49 --fake 1.02 --attack-start 2 --attack-end 6"

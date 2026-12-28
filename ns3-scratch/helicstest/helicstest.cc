@@ -296,7 +296,8 @@ struct Attack
   uint32_t region = 0;                               // dos-flood, mitm: the regional router
   std::map<uint32_t, std::vector<uint32_t>> channels; // status-fake: channels per PMU
   bool reportOpen = true;
-  bool heard = false;                                // mitm: last true voltage of the target
+  bool heard = false;                                // mitm: last true voltage of the target, and its frame
+  uint64_t heardK = 0;
   cplx lastRef;
   double bias = 0, extraNoise = 0;                   // sensor faults (relative)
   std::map<uint32_t, std::vector<cplx>> stuck;       // sensor-stuck: the first frame of the window
@@ -668,8 +669,11 @@ Flood (size_t n)
 
 // mitm: a device without an IP address on the line between a regional router and the backbone.
 // It passes every packet on and rewrites the PMU frames it wants to change.
-bool
-Intercept (Ptr<NetDevice> out, Ptr<NetDevice>, Ptr<const Packet> packet, uint16_t protocol, const Address &)
+// A frame that has to change waits here for the frame of the target's own PMU with the same
+// number, at most HOLD_MS, so that all changes agree also when the voltage jumps.
+const int HOLD_MS = 12;
+void
+PassOn (Ptr<NetDevice> out, Ptr<const Packet> packet, uint16_t protocol, int waited)
 {
   Ptr<Packet> p = packet->Copy ();
   Ipv4Header ip;
@@ -702,9 +706,15 @@ Intercept (Ptr<NetDevice> out, Ptr<NetDevice>, Ptr<const Packet> packet, uint16_
                 {
                   a.lastRef = get (a.refCh);
                   a.heard = true;
+                  a.heardK = f["k"].get<uint64_t> ();
                 }
               if (!a.active (t) || !a.buses.count (bus))
                 continue;
+              if (a.refBus >= 0 && a.heardK < f["k"].get<uint64_t> () && waited < HOLD_MS)
+                {
+                  Simulator::Schedule (MilliSeconds (1), &PassOn, out, packet, protocol, waited + 1);
+                  return;
+                }
               double scale = a.rampS > 0 ? std::min (1.0, (t - a.start) / a.rampS) : 1.0;
               if (a.heard)
                 {
@@ -730,7 +740,14 @@ Intercept (Ptr<NetDevice> out, Ptr<NetDevice>, Ptr<const Packet> packet, uint16_
       ip.SetPayloadSize (p->GetSize ());
       p->AddHeader (ip);
     }
-  return out->Send (p, out->GetBroadcast (), protocol);
+  out->Send (p, out->GetBroadcast (), protocol);
+}
+
+bool
+Intercept (Ptr<NetDevice> out, Ptr<NetDevice>, Ptr<const Packet> packet, uint16_t protocol, const Address &)
+{
+  PassOn (out, packet, protocol, 0);
+  return true;
 }
 
 void
