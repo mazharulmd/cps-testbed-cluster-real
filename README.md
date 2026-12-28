@@ -2,7 +2,7 @@
 
 A remotely accessible cyber-physical system testbed for synchrophasor (PMU) monitoring and
 control of a power grid, built for the NSU–PGCB project *Remotely Accessible Cyber-Physical
-System Testbed and Open Architecture Synchrophasor Systems*.
+System Testbed and Open Architecture Synchrophasor Systems* (EPRC/58-2018-007-01).
 
 The power grid (**GridPACK**, running in parallel with **MPI**, as a power flow or as a full
 dynamic simulation of the generators), the communication network (**NS-3**) and the control
@@ -242,7 +242,7 @@ Principal Investigator: Dr. Hafiz Abdur Rahman (North South University). Co-PIs:
 Hossain (University of British Columbia), Dr. Athula Kulatunga (Purdue University Northwest).
 Research team: Dr. Shohana Rahman Deeba, Ms. Rummana Rahman (North South University).
 Development: Md. Mazharul Islam. Funded by the Bangladesh Energy and Power Research Council
-(EPRC).
+(EPRC), grant EPRC/58-2018-007-01.
 
 ## Licensing
 
