@@ -61,3 +61,6 @@
 .cps-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr)); gap: 2px 12px; margin-bottom: 8px; } .cps-item { margin-bottom: 10px; }
 .cps-page .chk { font-size: 13px; color: #37474f; display: block; margin: 8px 0; }
 .cps-ciplot { width: 100%; max-width: 900px; } .cps-ciplot text { font-size: 12px; fill: #37474f; } .cps-ciplot .grid { stroke: #e8edf0; } .cps-ciplot .ci { stroke: #257de0; stroke-width: 2; } .cps-ciplot .mean { fill: #257de0; stroke: #fff; stroke-width: 2; }
+.cps-code { width: 100%; box-sizing: border-box; font: 12px/1.45 ui-monospace, monospace; border: 1px solid #b0bec5; border-radius: 4px; padding: 6px; margin: 6px 0; color: #263238; background: #fff; }
+.cps-scard:disabled { opacity: 0.65; cursor: not-allowed; border-style: dashed; }
+.cps-factions { gap: 10px; }

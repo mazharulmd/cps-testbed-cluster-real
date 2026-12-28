@@ -8,7 +8,7 @@ log "installing the testbed from $src"
 mkdir -p "$PREFIX/testbed"
 rsync -a --delete --exclude .git --exclude __pycache__ \
   "$src/cases" "$src/federates" "$src/webapp" "$src/tools" "$src/gridpack" "$src/legacy" \
-  "$src/ns3-scratch" "$src/install" "$src/docker" "$src/requirements.txt" "$PREFIX/testbed/"
+  "$src/ns3-scratch" "$src/config" "$src/install" "$src/docker" "$src/requirements.txt" "$PREFIX/testbed/"
 # the installed copy has no git history; runs record this version in provenance.json
 python3 "$src/federates/cpslib/provenance.py" "$src" > "$PREFIX/testbed/VERSION.json"
 

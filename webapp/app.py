@@ -10,7 +10,7 @@ Environment:
 
 Start: uvicorn app:app --host 0.0.0.0 --port 8080   (from this directory)
 """
-import csv, functools, importlib.util, io, json, os, queue, re, secrets, shutil, signal, subprocess, sys, threading, time, zipfile
+import atexit, csv, functools, importlib.util, io, json, os, queue, re, secrets, shutil, signal, subprocess, sys, threading, time, zipfile
 from typing import List, Literal, Optional, Union
 
 import base64
@@ -36,6 +36,7 @@ from cpslib.network import Network  # noqa: E402
 from cpslib.placement import optimal_placement  # noqa: E402
 from cpslib import alarms, cluster, detectors, grids, layout, provenance, timeline  # noqa: E402
 from cpslib import profile as voltage_profile  # noqa: E402
+from pmu import registry as pmu_registry, sources as pmu_sources  # noqa: E402
 
 # install/configure.py writes the cluster layout; the dashboard's cluster settings go through it
 _spec = importlib.util.spec_from_file_location("configure", os.path.join(ROOT, "install", "configure.py"))
@@ -1155,3 +1156,153 @@ def cleanup(c: Cleanup, _=Depends(auth)):
         for r in old:
             shutil.rmtree(run_dir(r["id"]))
     return {"runs": len(old), "mb": round(sum(r["mb"] for r in old), 1), "deleted": c.delete}
+
+
+# ------------------------------------------------------------------ PMU monitor (federates/pmu, monitoring only)
+PMU_DIR = os.path.join(RESULTS, ".pmu")
+RECORDINGS = os.path.join(PMU_DIR, "recordings")
+monitor_lock = threading.Lock()
+monitor = {"procs": [], "source": None, "log": os.path.join(PMU_DIR, "monitor.log")}
+
+
+class MonitorStart(BaseModel):
+    source: Literal["simulated", "software", "recorded", "live"] = "simulated"
+    grid: str = Field("ieee14", pattern=r"^[A-Za-z0-9_-]{1,48}$")
+    registry: Optional[str] = Field(None, max_length=1_000_000)         # YAML; empty = the PMUs of the grid
+    recording: Optional[str] = Field(None, pattern=r"^[A-Za-z0-9_-]{1,80}\.jsonl\.gz$")
+    speed: float = Field(1, ge=0, le=100)
+    loop: bool = False
+    record: bool = False
+
+
+def monitor_running():
+    return bool(monitor["procs"]) and monitor["procs"][-1].poll() is None
+
+
+def stop_monitor():
+    for p in reversed(monitor["procs"]):
+        if p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+    monitor["procs"] = []
+
+
+atexit.register(stop_monitor)
+
+
+def grid_registry(grid):
+    try:
+        with open(os.path.join(grids.grid_dir(grid), "topology.json")) as fh:
+            return pmu_registry.for_grid(grid, json.load(fh))
+    except grids.GridError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.get("/api/monitor")
+def monitor_state(pmu: Optional[int] = None, _=Depends(auth)):
+    """The source running now, and what the monitor sees. The charts' data only for one PMU."""
+    try:
+        with open(os.path.join(PMU_DIR, "monitor.json")) as fh:
+            state = json.load(fh)
+    except (OSError, ValueError):
+        state = None
+    if state:
+        shown = pmu if pmu in {p["id"] for p in state["pmus"]} else state["pmus"][0]["id"]
+        for p in state["pmus"]:
+            if p["id"] != shown:
+                p.pop("series")
+        state["shown"] = shown
+    log = ""
+    if not monitor_running() and os.path.exists(monitor["log"]):
+        with open(monitor["log"]) as fh:
+            log = fh.read()[-1500:]
+    return {"sources": pmu_sources.SOURCES, "running": monitor_running(), "source": monitor["source"], "state": state, "log": log}
+
+
+@app.get("/api/monitor/registry", response_class=PlainTextResponse)
+def monitor_registry(grid: str = "ieee14", _=Depends(auth)):
+    """A registry for the PMUs of a grid, to start from."""
+    return pmu_registry.dump(grid_registry(grid))
+
+
+@app.post("/api/monitor/start")
+def monitor_start(m: MonitorStart, _=Depends(auth)):
+    if not pmu_sources.SOURCES[m.source]["available"]:
+        raise HTTPException(409, f"{pmu_sources.SOURCES[m.source]['name']}: {pmu_sources.SOURCES[m.source]['text']}")
+    os.makedirs(RECORDINGS, exist_ok=True)
+    tool = lambda name: [sys.executable, os.path.join(FED, "pmu", name)]
+    args, first = ["--source", m.source, "--out", PMU_DIR], None
+    if m.source == "recorded":
+        if not m.recording:
+            raise HTTPException(422, "choose a recording")
+        path = os.path.join(RECORDINGS, m.recording)
+        if not os.path.exists(path):
+            raise HTTPException(404, "no such recording")
+        args += ["--file", path, "--speed", str(m.speed)] + (["--loop"] if m.loop else [])
+    else:
+        try:
+            registry = pmu_registry.parse(m.registry) if (m.registry or "").strip() else grid_registry(m.grid)
+            if not registry.grid:
+                raise ValueError("this source computes its phasors from a grid; name one in the registry")
+            grids.get_info(registry.grid)
+            if m.source == "software":
+                pmu_sources.C37118Client(registry)          # checks the addresses
+        except (ValueError, grids.GridError, pmu_sources.NotConnected) as e:
+            raise HTTPException(422, str(e))
+        path = os.path.join(PMU_DIR, "registry.yaml")
+        with open(path, "w") as fh:
+            fh.write(pmu_registry.dump(registry))
+        args += ["--registry", path]
+        if m.source == "software":
+            first = tool("software_pmu.py") + ["--registry", path]
+        if m.record:
+            args += ["--record", os.path.join(RECORDINGS, time.strftime("%Y%m%d_%H%M%S_") + f"{registry.grid}_{m.source}.jsonl.gz")]
+    with monitor_lock:
+        stop_monitor()
+        try:
+            os.remove(os.path.join(PMU_DIR, "monitor.json"))
+        except FileNotFoundError:
+            pass
+        env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
+        with open(monitor["log"], "w") as log:
+            for cmd in ([first] if first else []) + [tool("monitor.py") + args]:
+                monitor["procs"].append(subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env))
+        monitor["source"] = m.source
+    return {"started": m.source}
+
+
+@app.post("/api/monitor/stop")
+def monitor_stop(_=Depends(auth)):
+    with monitor_lock:
+        stop_monitor()
+    return {"running": False}
+
+
+@app.get("/api/recordings")
+def list_recordings(_=Depends(auth)):
+    names = sorted((f for f in os.listdir(RECORDINGS) if f.endswith(".jsonl.gz")), reverse=True) if os.path.isdir(RECORDINGS) else []
+    return [{"name": f, "mb": round(os.path.getsize(os.path.join(RECORDINGS, f)) / 1e6, 2)} for f in names]
+
+
+def recording_path(name):
+    if not re.match(r"^[A-Za-z0-9_-]{1,80}\.jsonl\.gz$", name) or not os.path.exists(os.path.join(RECORDINGS, name)):
+        raise HTTPException(404, "no such recording")
+    return os.path.join(RECORDINGS, name)
+
+
+@app.get("/api/recordings/{name}")
+def get_recording(name: str, _=Depends(auth)):
+    return FileResponse(recording_path(name), filename=name, media_type="application/gzip")
+
+
+@app.delete("/api/recordings/{name}")
+def delete_recording(name: str, _=Depends(auth)):
+    path = recording_path(name)
+    if monitor_running():
+        raise HTTPException(409, "stop the monitor first")
+    os.remove(path)
+    return {"deleted": name}
