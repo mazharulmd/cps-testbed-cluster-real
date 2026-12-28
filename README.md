@@ -192,7 +192,7 @@ gridpack/        persistent MPI GridPACK servers: pf_server (power flow), dsf_se
                  simulation); patches applied to GridPACK 3.5 when it is built
 ns3-scratch/     NS-3 network federate (multi-PMU mode and the legacy single-PMU mode)
 webapp/          experiment API (FastAPI): queue, uploads, results, live state; scenario template
-node-red/        dashboard flows and settings
+node-red/        dashboard flows, settings and logos (public/)
 legacy/          original single-PMU IEEE 14 demo used by the Node-RED console
 tools/           make_cases.py (MATPOWER → testbed cases)
 install/         native installer, build steps shared with Docker, systemd units, settings

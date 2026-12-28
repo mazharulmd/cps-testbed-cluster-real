@@ -236,6 +236,8 @@ module.exports = {
      * to move httpAdminRoot
      */
     //httpStatic: '/home/nol/node-red-static/', //single static source
+    // logos of the dashboard (node-red/public in the repository)
+    httpStatic: [ { path: require('path').join(__dirname, 'public'), root: '/branding/' } ],
     /**
      *  OR multiple static sources can be created using an array of objects...
      *  Each object can also contain an options object for further configuration.

@@ -39,6 +39,7 @@ if [ -f "$PREFIX/node-red/flows.json" ] && ! cmp -s "$src/node-red/flows.json" "
   cp "$PREFIX/node-red/flows.json" "$PREFIX/node-red/flows.json.bak-$(date +%Y%m%d%H%M%S)"
 fi
 cp "$src/node-red/flows.json" "$src/node-red/settings.js" "$PREFIX/node-red/"
+cp -r "$src/node-red/public" "$PREFIX/node-red/"     # logos, served at /branding/
 
 mkdir -p "$SHARED/runs" "$SHARED/grids" "$SHARED/legacy"
 chmod +x "$PREFIX"/testbed/legacy/*.sh "$PREFIX"/testbed/docker/*.sh "$PREFIX"/testbed/install/*.sh 2>/dev/null || true
