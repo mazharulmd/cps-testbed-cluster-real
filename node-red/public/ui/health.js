@@ -18,7 +18,7 @@ export function mount (root) {
       const d = await api('/api/health')
       if (!alive) return
       const level = (p) => (p > 90 ? 'bad' : p > 75 ? 'warn' : 'good'); const mem = 100 * d.memory.used / d.memory.total; const disk = 100 * d.disk.used / d.disk.total
-      box.replaceChildren(h('div', { class: 'cps-kpis' }, kpi('Processor use', d.cpu_pct === null ? '…' : num(d.cpu_pct, 0) + ' %', d.cpu_pct === null ? '' : level(d.cpu_pct)), kpi(`Load average (${d.cores} cores)`, num(d.load, 1), level(100 * d.load / d.cores)),
+      box.replaceChildren(...(d.access.warning ? [h('div', { class: 'cps-warnbox', role: 'alert' }, d.access.warning)] : []), h('div', { class: 'cps-kpis' }, kpi('Processor use', d.cpu_pct === null ? '…' : num(d.cpu_pct, 0) + ' %', d.cpu_pct === null ? '' : level(d.cpu_pct)), kpi(`Load average (${d.cores} cores)`, num(d.load, 1), level(100 * d.load / d.cores)),
         kpi('Memory', `${gb(d.memory.used)} of ${gb(d.memory.total)} GB`, level(mem)), kpi('Disk', `${gb(d.disk.free)} GB free of ${gb(d.disk.total)}`, level(disk)), kpi('Stored runs', `${d.runs.count} (${num(d.runs.mb / 1000, 2)} GB)`)),
       h('div', { class: 'cps-tags' }, d.services.map((s) => chip(`${s.name}: ${s.state}`, s.state === 'active' ? 'ok' : s.state === 'unknown' ? '' : 'bad'))), h('div', { class: 'cps-line sub' }, d.version.commit ? `Testbed version ${d.version.commit.slice(0, 10)}${d.version.modified ? ' with local changes' : ''}` : 'Testbed version unknown'))
     } catch (e) { box.replaceChildren(failed(e)) }

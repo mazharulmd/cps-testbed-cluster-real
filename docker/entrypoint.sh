@@ -12,8 +12,9 @@ if [ "${CPS_ROLE:-head}" = node ]; then
 fi
 /usr/sbin/sshd
 python3 /opt/cps/testbed/install/configure.py
+export CPS_LISTEN=${CPS_LISTEN:-0.0.0.0}      # inside the container; the published ports decide who gets in
 cd /opt/cps/testbed/webapp
-uvicorn app:app --host 0.0.0.0 --port 8080 &
+uvicorn app:app --host "$CPS_LISTEN" --port 8080 &
 node-red -u /opt/cps/node-red &
 wait -n
 exit $?

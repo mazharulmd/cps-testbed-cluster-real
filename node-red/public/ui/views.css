@@ -64,3 +64,4 @@
 .cps-code { width: 100%; box-sizing: border-box; font: 12px/1.45 ui-monospace, monospace; border: 1px solid #b0bec5; border-radius: 4px; padding: 6px; margin: 6px 0; color: #263238; background: #fff; }
 .cps-scard:disabled { opacity: 0.65; cursor: not-allowed; border-style: dashed; }
 .cps-factions { gap: 10px; }
+.cps-warnbox { border-left: 4px solid #b26a00; background: #fff8e1; color: #5d3a00; padding: 8px 12px; border-radius: 4px; margin-bottom: 10px; font-size: 13px; }

@@ -98,8 +98,17 @@ echo
 echo "[cps-install] done ($ROLE)."
 [ -z "${PORT_WARN:-}" ] || printf "%s" "$PORT_WARN"
 if [ "$ROLE" = head ]; then
-  echo "  Dashboard:  http://$(hostname -I | awk '{print $1}'):1880/dashboard/experiments"
-  echo "  API:        http://$(hostname -I | awk '{print $1}'):8080/docs"
+  listen=$(grep -E '^CPS_LISTEN=' /etc/cps/cps.env | cut -d= -f2- || true); listen=${listen:-127.0.0.1}
+  case "$listen" in
+    127.*|localhost) at=localhost
+       echo "  The dashboard and the API answer on this computer only. From another one:"
+       echo "              ssh -L 1880:localhost:1880 -L 8080:localhost:8080 <user>@$(hostname -I | awk '{print $1}')"
+       echo "              (or CPS_LISTEN in /etc/cps/cps.env, see documentation/install.md)" ;;
+    *) at=$(hostname -I | awk '{print $1}')
+       grep -qE '^CPS_WEB_PASSWORD=.' /etc/cps/cps.env || echo "  WARNING: no password is set and the network can reach the testbed. Run: sudo cps-passwd" ;;
+  esac
+  echo "  Dashboard:  http://$at:1880/dashboard/experiments"
+  echo "  API:        http://$at:8080/docs"
   echo "  Login:      sudo cps-passwd   (user admin; sets the dashboard, editor and API password)"
   echo "  Settings:   /etc/cps/cps.env, then sudo systemctl restart cps-api cps-nodered"
   echo "  Command line: sudo -u cps cps-run --case 118 --duration 10"

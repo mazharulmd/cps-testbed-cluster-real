@@ -6,9 +6,10 @@ federates/run_experiment.py and serves the results as JSON for the browser UI.
 
 Environment:
   CPS_WEB_USER / CPS_WEB_PASSWORD  HTTP basic auth (login disabled if no password is set)
+  CPS_LISTEN                       address the services listen on; only used for the warning below
   CPS_RESULTS                      results directory (default <repo>/results/runs)
 
-Start: uvicorn app:app --host 0.0.0.0 --port 8080   (from this directory)
+Start: uvicorn app:app --host 127.0.0.1 --port 8080   (from this directory)
 """
 import atexit, csv, functools, importlib.util, io, json, os, queue, re, secrets, shutil, signal, subprocess, sys, threading, time, zipfile
 from typing import List, Literal, Optional, Union
@@ -47,6 +48,8 @@ app = FastAPI(title="CPS Testbed")
 security = HTTPBasic(auto_error=False)
 USER = os.environ.get("CPS_WEB_USER", "admin")
 PASSWORD = os.environ.get("CPS_WEB_PASSWORD", "")
+if health.access_warning():
+    print("[API] WARNING: " + health.access_warning(), file=sys.stderr, flush=True)
 
 
 def auth(creds: Optional[HTTPBasicCredentials] = Depends(security)):

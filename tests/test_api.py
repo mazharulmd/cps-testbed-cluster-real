@@ -161,3 +161,24 @@ def test_health(api):
     client, _, _ = api
     h = client.get("/api/health").json()
     assert h["memory"]["used"] < h["memory"]["total"] and h["runs"]["count"] == 1 and len(h["services"]) == 2
+
+
+@pytest.mark.parametrize("env, words", [
+    ({}, "everyone who reaches"), ({"CPS_LISTEN": "127.0.0.1"}, "every user of this server"), ({"CPS_LISTEN": "0.0.0.0"}, "everyone on the network"),
+    ({"CPS_WEB_PASSWORD": "x" * 8}, "dashboard and its editor have no"), ({"CPS_WEB_PASSWORD": "x" * 8, "NODERED_ADMIN_HASH": "$2a"}, None)])
+def test_warning_without_a_password(env, words, monkeypatch):
+    import health
+    for k in ("CPS_LISTEN", "CPS_WEB_PASSWORD", "NODERED_ADMIN_HASH"):
+        monkeypatch.delenv(k, raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    warning = health.access_warning()
+    assert warning is None if words is None else words in warning
+    assert "x" * 8 not in str(health.access()) + str(warning)
+
+
+def test_services_listen_on_this_computer_by_default(repo_root):
+    for name in ("cps-api", "cps-nodered"):
+        unit = (repo_root / f"install/systemd/{name}.service").read_text()
+        assert unit.index("Environment=CPS_LISTEN=127.0.0.1") < unit.index("EnvironmentFile=")       # the file wins
+    assert "0.0.0.0" not in (repo_root / "install/systemd/cps-api.service").read_text()

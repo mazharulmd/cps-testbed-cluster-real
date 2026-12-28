@@ -7,6 +7,8 @@ Wants=network-online.target
 Type=simple
 User=cps
 Group=cps
+# this computer only, unless cps.env sets another address
+Environment=CPS_LISTEN=127.0.0.1
 EnvironmentFile=/etc/cps/cps.env
 Environment=PATH=/opt/cps/venv/bin:/opt/cps/helics/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/local/bin/node-red -u /opt/cps/node-red
