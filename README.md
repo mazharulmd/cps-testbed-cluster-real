@@ -164,14 +164,14 @@ any command. The table shows the fault with the limits switched off (`--no-qlim`
 | No control | 6.5 s | Violation persists to the end |
 | Control on | 0.5 s | Control center lowers generator 49 setpoint within one grid step |
 | 5% packet loss | 0.5–1.0 s | Only 18–23% of PDC sets complete (5 random seeds); the command waits for the first observable set, at most 0.73 s after the fault |
-| Simple FDI on bus 49 | 6.5 s | Detected in the first falsified frame and PMU 49 removed, but without it the grid is not fully observable, so control holds until the attack ends |
+| Simple FDI on bus 49 | 5.5 s | Detected in the first falsified frame and PMU 49 removed, but without it the grid is not fully observable, so control holds until the attack ends |
 | Same, redundant placement (`--placement 2`) | 0.5 s | Detected in 0.033 s; falsified PMU removed; the other PMUs still see bus 49 and control acts |
 | Stealthy FDI on bus 49 | 0.5 s | Not detected (2 PMUs compromised), but neighbour bus 48 still reveals the over-voltage |
-| Delay attack (100 ms) on PMUs 45, 49 | 6.5 s | Frames miss the PDC window; bus 49 unobserved; violation missed until the attack ends |
+| Delay attack (100 ms) on PMUs 45, 49 | 5.5 s | Frames miss the PDC window; bus 49 unobserved; violation missed until the attack ends |
 
-Attacks run from t = 4 to 9 s. In the two 6.5 s attack rows the first command, applied at 9.5 s,
-lowers the setpoint only to 1.10 pu, so the violation lasts to the end of the run. To reproduce
-a row:
+Attacks run from t = 4 to 9 s. In the two 5.5 s attack rows control is blind until the attack
+ends; the first command, applied at 9.5 s, then lowers the setpoint to 1.075 pu and removes the
+violation at once. To reproduce a row:
 
 ```bash
 sudo -u cps cps-run --case 118 --duration 10 --event avr:49:1.12:4 --no-qlim \
@@ -190,7 +190,7 @@ removes that blind spot. Measured cluster results and MPI timings: [documentatio
 | Generator 32 trip (650 MW) | 59.42 Hz at 9.4 s | 12 s | Governors arrest the decline; under-voltage near bus 32 remains |
 | Line 16–17 trip | 59.96 Hz | 0 s | Small swing, no violation |
 | AVR fault at generator 30 (setpoint 1.12), control off | 59.86 Hz | 11 s | Exciter raises the voltage over 2 s and it stays high |
-| Same, control on | 59.92 Hz | 2.0 s | The control center lowers the setpoint; the exciter brings the voltage back |
+| Same, control on | 59.91 Hz | 2.9 s | The control center lowers the setpoint; the exciter brings the voltage back |
 
 GridPACK needs 6.6 ms per PMU frame for IEEE 39 on one rank and 152 ms (one rank) or 118 ms
 (two ranks) for the 2000-bus ACTIVSg2000 grid; details in

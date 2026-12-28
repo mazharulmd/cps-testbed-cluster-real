@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cpslib.network import Network
 from cpslib.pmu import PmuLayout
 from cpslib.estimation import StateEstimator
-from cpslib.control import nearest_generators, control_decision, CommandTracker, SetpointTelemetry
+from cpslib.control import nearest_generators, control_decision, corrected_setpoint, CommandTracker, SetpointTelemetry
 
 
 def main(cfg_path):
@@ -141,8 +141,7 @@ def main(cfg_path):
                     if reason or pending.pending_for(g):
                         hold_reason = reason or "pending_ack"
                         continue
-                    step = -ctl["step"] if v > ctl["vmax"] else ctl["step"]
-                    new = float(np.clip(vset[g] + step, ctl["vset_min"], ctl["vset_max"]))
+                    new = corrected_setpoint(v, float(vm[net.idx[g]]), vset[g], ctl)
                     if abs(new - vset[g]) < 1e-9:
                         hold_reason = "setpoint_limit"
                         continue

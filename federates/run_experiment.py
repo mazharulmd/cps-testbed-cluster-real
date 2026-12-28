@@ -257,6 +257,7 @@ def build_configs(args, run_dir, cl, port):
            "load": {"amplitude": 0.02, "period": 20.0, "walk": 0.002}, "event": event,
            "se_sigma": se_sigma, "bdd_alpha": 0.01, "bdd": args.bdd == "on",
            "control": {"enabled": args.control == "on", "vmin": args.vmin, "vmax": args.vmax, "step": 0.01,
+                       "margin": 0.005, "max_step": 0.05,
                        "deadband": 0.003, "cooldown": 1.0, "vset_min": 0.95, "vset_max": 1.10,
                        "telemetry_s": args.telemetry_s, "ack_timeout_s": ack_timeout},
            "mpi": {"np": args.mpi_np, "hostfile": cl["mpi"].get("hostfile") if cl["nodes"] else None},
