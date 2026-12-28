@@ -66,10 +66,13 @@ covers both solves, and the grid log names the released generators. If the secon
 is still wrong, the step uses the built-in solver and `grid_steps.csv` says `builtin`.
 
 The tests cover this with a stand-in server that switches one way. It has not yet been
-run against the real `pf_server`. The initial power flow of dynamic mode is not
-corrected; the six shipped cases do not need it, uploaded grids might.
+run against the real `pf_server`. 
+Dynamic mode does not use GridPACK's limits at all: on IEEE 39 its one-way switching
+cascades until the initial power flow diverges, and the simulation then starts from
+meaningless voltages. The testbed's own solver finds the limited operating point, and
+GridPACK gets the voltage every generator holds there as its setpoint, with `qlim` 0.
 
-Dynamic mode applies this option to the **initial power flow** only. It does not
+Dynamic mode applies this option to the **initial operating point** only (above). It does not
 add machine over/under-excitation limiters to the dynamic models. Its `q_limited`
 column is empty because there is no per-step PV/PQ switching state to report.
 
