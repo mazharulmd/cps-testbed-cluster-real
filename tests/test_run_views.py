@@ -1,5 +1,6 @@
 """Timeline, operator alarms and grid drawing."""
 import numpy as np
+import pytest
 
 from cpslib import alarms, layout, timeline
 
@@ -53,6 +54,10 @@ def test_drawing(network_for):
         assert linked < 0.6 * d[np.triu_indices(net.n, 1)].mean()       # neighbours are drawn close together
 
 
-def test_drawing_of_islands():
-    X = layout.bus_positions(4, [(0, 1), (2, 3)])
-    assert np.all(np.isfinite(X)) and np.linalg.norm(X[0] - X[1]) < np.linalg.norm(X[0] - X[2])
+@pytest.mark.parametrize("n, lines", [(4, [(0, 1), (2, 3)]), (6, [(0, 1), (1, 2), (3, 4), (4, 5)])])
+def test_drawing_of_islands(n, lines):
+    """Parts without a connection lie side by side, with a clear gap."""
+    x = layout.bus_positions(n, lines)[:, 0]
+    assert np.all(np.isfinite(x))
+    a, b = sorted((x[:n // 2], x[n // 2:]), key=min)
+    assert min(b) - max(a) > 0.3
