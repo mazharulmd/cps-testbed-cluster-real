@@ -164,6 +164,10 @@ def main(cfg_path):
         elif solver:
             try:
                 V, it, ok = solver.solve(pd, qd, vset)
+                if getattr(solver, "released", None):
+                    print(f"[GRID] t={t:.2f}s GridPACK held generators {solver.released} at a reactive limit that "
+                          f"no longer binds; {'solved again' if ok else 'using the built-in solver for this step'}",
+                          flush=True)
             except RuntimeError as e:
                 # the MPI job died (e.g. a node went down): finish the run with the built-in solver
                 print(f"[GRID] t={t:.2f}s GridPACK failed ({e}); using the built-in solver from now on", flush=True)

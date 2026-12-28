@@ -4,13 +4,29 @@
 PV buses, summing Qmin/Qmax over **in-service** generators at each bus. Reference
 buses remain exempt. After a converged Newton solve, every violating PV bus is
 converted to PQ at its violated limit; the next solve starts from those voltages.
-All violators switch together (MATPOWER `ENFORCE_Q_LIMS=1`), reducing the number
-of solves when several machines violate independent limits. A switched bus stays
-PQ for the rest of that call; the next call starts with the original bus types.
+All violators switch together, reducing the number of solves when several machines
+violate independent limits. The next call starts with the original bus types.
 Neither the topology nor generator records are modified.
 
+A limited bus returns to PV as soon as its limit no longer binds: at Qmin while its
+voltage is below the setpoint, or at Qmax while it is above. In the solution every
+PV bus is therefore at its setpoint within its limits, below it at Qmax, or above it
+at Qmin. If a set of limited buses comes back, or a round does not converge, buses
+switch one at a time from the last solution on, because switching many at once can
+cycle or overshoot (IEEE 118, generator 110 at 1.12 pu, which used to fail).
+
+MATPOWER, pandapower and GridPACK never switch a bus back, and neither did the first
+version of this solver. That fails when one large violation causes others. With
+the AVR fault at generator 49 of IEEE 118 (1.12 pu), the first round asks 49 for 747
+MVAr and pushes its neighbours 46, 56 and 66 to Qmin. After 49 is limited to 210 MVAr
+they should regulate again. Held at Qmin instead, they absorb reactive power, V49
+*falls* from 1.025 to 1.0188 pu and bus 46 drops to 0.9192 pu, a low-voltage
+violation that does not exist. With release, V49 is 1.0404 pu, bus 46 stays at its
+1.005 pu setpoint, and every bus is within 0.94-1.08 pu. The six base cases are the
+same with and without release.
+
 The return tuple remains `(V, it, ok)`. `it` counts Newton updates across rounds.
-`max_it` still bounds each Newton solve; the new `max_qlim_it=30` bounds the total
+`max_it` still bounds each Newton solve; the new `max_qlim_it=100` bounds the total
 number of power-flow rounds. Exhausting either bound returns `ok=False`, including
 when Newton converged but there was no remaining round to enforce a newly found
 limit. `last_qlim` resets on each call and maps switched bus IDs to `"max"` or
@@ -37,6 +53,21 @@ Qg from the returned voltages and actual step loads, and compare to aggregate
 limits within 1e-3 MVAr. Contacts exclude reference buses and offline generators.
 Uploaded networks whose parameters are rounded by the existing RAW writer may
 have less accurate inferred contacts.
+
+### Correcting GridPACK's one-way switching
+
+GridPACK switches inside its installed library, so the federate checks the result
+instead. If `Network.wrongly_limited` finds a bus below its setpoint at Qmin or above
+it at Qmax, `GridPackMPISolver.solve` solves the step a second time in GridPACK, sending
+each limited generator the voltage it can really hold (from the built-in solver) as its
+setpoint. The large violation then never appears and GridPACK does not switch the
+wrong buses. Setpoints in telemetry and logs stay the true ones, `gridpack_solve_ms`
+covers both solves, and the grid log names the released generators. If the second result
+is still wrong, the step uses the built-in solver and `grid_steps.csv` says `builtin`.
+
+The tests cover this with a stand-in server that switches one way. It has not yet been
+run against the real `pf_server`. The initial power flow of dynamic mode is not
+corrected; the six shipped cases do not need it, uploaded grids might.
 
 Dynamic mode applies this option to the **initial power flow** only. It does not
 add machine over/under-excitation limiters to the dynamic models. Its `q_limited`
@@ -100,14 +131,16 @@ bit-for-bit identical complex voltages, iteration counts and success flags on al
 six base cases and the IEEE 118 AVR case with `qlim=False`.
 
 With enforcement, IEEE 118 `vset={49: 1.12}` produces Qg(49) =
-210.000000000003 MVAr and |V49| = 1.018792924885 pu. Both F2 xfail markers have
+210 MVAr and |V49| = 1.04038 pu. Both F2 xfail markers have
 been removed without changing their assertions or tolerances. The base-case
 F2 test checks all six grids, excluding reference buses.
 
 `tests/test_qlim.py` independently builds pandapower networks from the actual
 `topology.json` records using `from_ppc`. It includes shunts, transformer taps,
 phase shifts, loads, and generator limits/status, and checks both unconstrained
-and `pandapower.runpp(..., enforce_q_lims=True)` results. Maximum magnitude errors:
+and `pandapower.runpp(..., enforce_q_lims=True)` results. For the AVR case pandapower
+gets our limited generators as fixed injections, because its own enforcement does not
+release them. Maximum magnitude errors:
 
 | Case | No limits (pu) | Limits enforced (pu) |
 | --- | ---: | ---: |

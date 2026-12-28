@@ -18,6 +18,9 @@ from cpslib.gridpack import GridPackMPISolver
 from run_experiment import parse_args, build_configs
 from scenario import parse
 
+# neighbouring generator setpoints for which switching every bus at once cycles (IEEE 118)
+CYCLING = {54: 0.994, 55: 1.083, 56: 0.9525, 59: 1.0714}
+
 
 def qg(net, voltage, qd=None):
     if qd is None:
@@ -42,6 +45,96 @@ def test_avr_limit_and_reset(network_for):
     assert abs(plain[net.idx[49]]) == pytest.approx(1.12, abs=1e-14)
     assert qg(net, plain)[net.idx[49]] > 700
     assert not np.allclose(base, plain)
+
+
+def assert_consistent(net, voltage, vset):
+    """Every PV bus is at its setpoint within limits, or below it at Qmax, or above it at Qmin."""
+    q = qg(net, voltage)
+    machines = {}
+    for g in net.gens:
+        if g["status"] and net.buses[net.idx[g["bus"]]]["type"] == 2:
+            low, high = machines.get(g["bus"], (0, 0))
+            machines[g["bus"]] = low + g["qmin"], high + g["qmax"]
+            vset = {g["bus"]: g["vg"], **vset}
+    for bus, (low, high) in machines.items():
+        i = net.idx[bus]
+        error = abs(voltage[i]) - vset[bus]
+        assert low - 1e-3 <= q[i] <= high + 1e-3, bus
+        if error < -1e-6:
+            assert q[i] == pytest.approx(high, abs=1e-3), f"bus {bus} below its setpoint with Q to spare"
+        elif error > 1e-6:
+            assert q[i] == pytest.approx(low, abs=1e-3), f"bus {bus} above its setpoint with Q to spare"
+
+
+def one_way_pf(net, pd, qd, vset):
+    """Limit enforcement without a way back, as in GridPACK: a limited bus stays PQ."""
+    fixed = {}
+    pg, v = np.zeros(net.n), np.array([b.get("vm", 1.0) for b in net.buses])
+    limits = {}
+    for g in net.gens:
+        if g["status"]:
+            i = net.idx[g["bus"]]
+            low, high = limits.get(i, (0, 0))
+            limits[i], pg[i], v[i] = (low + g["qmin"], high + g["qmax"]), pg[i] + g["pg"], vset.get(g["bus"], g["vg"])
+    voltage = v * np.exp(1j * np.deg2rad([b.get("va", 0.0) for b in net.buses]))
+    while True:
+        pv = [i for i in limits if net.buses[i]["type"] == 2 and i not in fixed]
+        pq = [i for i, b in enumerate(net.buses) if b["type"] != 3 and i not in pv]
+        q = np.array([fixed.get(i, 0) for i in range(net.n)])
+        voltage, _, ok = net._newton_pf((pg - pd + 1j * (q - qd)) / net.base, voltage,
+                                        np.array(pv, int), np.array(pq, int), 1e-9, 30)
+        assert ok
+        made = qg(net, voltage, qd)
+        new = {i: limits[i][int(made[i] > limits[i][1])] for i in pv
+               if not limits[i][0] - 1e-5 <= made[i] <= limits[i][1] + 1e-5}
+        if not new:
+            return voltage
+        fixed.update(new)
+
+
+def test_generators_leave_limits_that_no_longer_bind(network_for):
+    # Unlimited, generator 49 would push 747 MVAr and its neighbours 46, 56 and 66 to Qmin.
+    # Once 49 is held at 210 MVAr they must regulate again; without that bus 46 fell to 0.919 pu.
+    net = network_for(118)
+    base, _, _ = net.solve_pf()
+    vset = {49: 1.12}
+    voltage, _, ok = net.solve_pf(vset=vset)
+    assert ok
+    assert_consistent(net, voltage, vset)
+    assert net.wrongly_limited(voltage, vset) == []
+    assert abs(voltage[net.idx[49]]) == pytest.approx(1.04038, abs=1e-5)
+    assert abs(voltage[net.idx[46]]) == pytest.approx(1.005, abs=1e-9)
+    # Raising one setpoint must not lower the voltage there or anywhere near it.
+    assert abs(voltage[net.idx[49]]) > abs(base[net.idx[49]])
+    assert np.abs(voltage).min() > 0.94 and np.abs(voltage).max() < 1.08
+    pd, qd = (np.array([b[k] for b in net.buses]) for k in ("pd", "qd"))
+    one_way = one_way_pf(net, pd, qd, vset)
+    assert abs(one_way[net.idx[46]]) < 0.92
+    assert {46, 66} <= set(net.wrongly_limited(one_way, vset))
+
+
+@pytest.mark.parametrize("case", [14, 30, 39, 57, 118])
+@pytest.mark.parametrize("value", [0.92, 1.12])
+def test_every_avr_fault_is_consistent(case, value, network_for):
+    net = network_for(case)
+    for bus in [b["id"] for b in net.buses if b["type"] == 2]:
+        voltage, _, ok = net.solve_pf(vset={bus: value})
+        assert ok, bus
+        assert_consistent(net, voltage, {bus: value})
+
+
+def test_repeated_limit_set_switches_one_at_a_time(network_for, monkeypatch):
+    # Switching all buses at once cycles for these setpoints; the solver must still finish.
+    net = network_for(118)
+    states, newton = [], net._newton_pf
+    def spy(sbus, voltage, pv, *args):
+        states.append((tuple(pv), tuple(sbus.imag.round(9))))     # who is limited, and at which limit
+        return newton(sbus, voltage, pv, *args)
+    monkeypatch.setattr(net, "_newton_pf", spy)
+    voltage, _, ok = net.solve_pf(vset=CYCLING)
+    assert len(set(states)) < len(states), "the case no longer cycles"
+    assert ok
+    assert_consistent(net, voltage, CYCLING)
 
 
 def test_iteration_failures(network_for):
@@ -108,6 +201,16 @@ def test_pandapower_agreement(case, vset, network_for):
     for bus, value in vset.items():
         other.gen.loc[other.gen.bus == bus, "vm_pu"] = value
     for enforce in (False, True):
+        if enforce and vset:
+            # pandapower does not release limited generators either, so give it the limited
+            # ones as fixed injections: this checks the voltages for our set of limits.
+            _, _, ok = net.solve_pf(vset=vset)
+            assert ok
+            for bus, side in net.last_qlim.items():
+                rows = other.gen.bus == bus
+                pp.create_sgen(other, bus, p_mw=other.gen.loc[rows, "p_mw"].sum(),
+                               q_mvar=sum(g["q" + side] for g in net.gens if g["status"] and g["bus"] == bus))
+                other.gen.loc[rows, "in_service"] = False
         pp.runpp(other, enforce_q_lims=enforce, numba=False, trafo_model="pi",
                  calculate_voltage_angles=True, init="flat", tolerance_mva=1e-9)
         voltage, _, ok = net.solve_pf(vset=vset, qlim=enforce)
@@ -149,6 +252,61 @@ def test_gridpack_xml_and_limit_diagnostics(enforce, monkeypatch, tmp_path, netw
     _, _, ok = solver.solve([b["pd"] for b in net.buses], [b["qd"] for b in net.buses], {49: 1.12})
     assert ok
     assert solver.last_qlim.get(49) == ("max" if enforce else None)
+
+
+@pytest.fixture
+def one_way_gridpack(monkeypatch, tmp_path, network_for):
+    """GridPackMPISolver whose server is one_way_pf, reading the commands really sent."""
+    net = network_for(118)
+    topo = dict(baseMVA=net.base, buses=net.buses, gens=net.gens, branches=net.branches)
+    monkeypatch.setattr(GridPackMPISolver, "_start", lambda *args: None)
+    solver = GridPackMPISolver(net, topo, str(tmp_path))
+    solver.batches = []
+    def send(lines):
+        pd, qd, vset = np.zeros(net.n), np.zeros(net.n), {}
+        for command, bus, *values in (line.split() for line in lines if line != "SOLVE"):
+            if command == "LOAD":
+                pd[net.idx[int(bus)]], qd[net.idx[int(bus)]] = map(float, values)
+            else:
+                vset[int(bus)] = float(values[1])
+        solver.batches.append(vset)
+        solver.iterations = [(0, 1.0)]
+        solver.answer = solver.respond(net, pd, qd, vset)
+    def read(tag, collect=None):
+        if collect is not None:
+            collect["@@V"] = [[str(b), str(abs(v)), str(np.rad2deg(np.angle(v)))]
+                              for b, v in zip(net.bus_ids, solver.answer)]
+        return {"ok": "1", "t_apply": "0.25", "t_solve": "0.5"}
+    solver.respond = one_way_pf
+    monkeypatch.setattr(solver, "_send", send)
+    monkeypatch.setattr(solver, "_read_until", read)
+    solver.loads = [np.array([b[k] for b in net.buses]) for k in ("pd", "qd")]
+    return solver
+
+
+def test_gridpack_wrong_limits_are_solved_again(one_way_gridpack):
+    solver, net = one_way_gridpack, one_way_gridpack.net
+    vset = {49: 1.12}
+    voltage, _, ok = solver.solve(*solver.loads, vset)
+    assert ok and len(solver.batches) == 2 and {46, 66} <= set(solver.released)
+    expected, _, _ = net.solve_pf(vset=vset)
+    assert np.max(np.abs(voltage - expected)) < 1e-6
+    assert solver.last_qlim == net.last_qlim
+    assert vset == {49: 1.12}                      # the fault itself stays as it was
+    assert float(solver.last["t_solve"]) == 1.0 and float(solver.last["t_apply"]) == 0.5
+    assert len(solver.iterations) == 2
+    # The next step starts from the true setpoints and needs no second solve.
+    voltage, _, ok = solver.solve(*solver.loads, {})
+    assert ok and len(solver.batches) == 3 and solver.released == []
+    assert np.max(np.abs(voltage - net.solve_pf()[0])) < 1e-6
+
+
+def test_gridpack_result_still_wrong_is_not_ok(one_way_gridpack):
+    # e.g. a server that ignores the new setpoints: the grid federate then uses the built-in solver
+    solver = one_way_gridpack
+    solver.respond = lambda net, pd, qd, vset: one_way_pf(net, pd, qd, {49: 1.12})
+    _, _, ok = solver.solve(*solver.loads, {49: 1.12})
+    assert not ok and len(solver.batches) == 2 and solver.last_qlim == {}
 
 
 @pytest.mark.parametrize("enforce", [None, True, False])

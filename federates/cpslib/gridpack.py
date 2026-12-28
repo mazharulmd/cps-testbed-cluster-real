@@ -109,7 +109,7 @@ class GridPackMPISolver(_MPIServer):
     solve() only sends the changed loads and generator setpoints to rank 0's stdin."""
 
     def __init__(self, net, topo, workdir, np_=1, hostfile=None, log=None, qlim=True):
-        self.qlim, self.last_qlim = qlim, {}
+        self.qlim, self.last_qlim, self.released = qlim, {}, []
         self.net, self.topo, self.dir = net, topo, os.path.abspath(workdir)
         os.makedirs(self.dir, exist_ok=True)
         raw = os.path.join(self.dir, "case.raw")
@@ -129,8 +129,33 @@ class GridPackMPISolver(_MPIServer):
         self._start(PF_SERVER, xml, np_, hostfile, log or os.path.join(self.dir, "pf_server.log"))
 
     def solve(self, pd, qd, vset):
+        """Power flow for these loads (MW/MVAr) and generator setpoints.
+
+        GridPACK switches generators to their reactive limits but never back, so it can hold
+        a bus at a limit that no longer binds (Network.wrongly_limited; the buses are kept in
+        `released`). The step is then solved again with the setpoint of every limited
+        generator lowered or raised to the voltage it can really hold, which keeps GridPACK
+        from switching the wrong generators. If that does not help either, the result is
+        reported as not ok and the grid federate uses the built-in solver."""
+        V, ok = self._solve_once(pd, qd, vset)
+        self.released = self.net.wrongly_limited(V, vset, qd) if self.qlim and ok else []
+        if self.released:
+            first, iterations = self.last, self.iterations
+            W, _, ok = self.net.solve_pf(pd, qd, vset)
+            if ok:
+                held = {bus: float(abs(W[self.net.idx[bus]])) for bus in self.net.last_qlim}
+                V, ok = self._solve_once(pd, qd, {**vset, **held})
+                ok = ok and not self.net.wrongly_limited(V, vset, qd)
+                self.iterations = iterations + self.iterations
+                for key in ("t_apply", "t_solve"):     # the step took both solves
+                    if key in first and key in self.last:
+                        self.last[key] = str(float(first[key]) + float(self.last[key]))
+        self.last_qlim = self.net.q_limits_at(V, qd) if self.qlim and ok else {}
+        return V, 0, ok
+
+    def _solve_once(self, pd, qd, vset):
         lines = [f"LOAD {self.topo['buses'][i]['id']} {pd[i]:.6f} {qd[i]:.6f}" for i in self.load_buses]
-        lines += [f"VSET {bus} {gid} {vset.get(bus, vg):.6f}" for bus, gid, vg in self.gens]
+        lines += [f"VSET {bus} {gid} {vset.get(bus, vg):.10f}" for bus, gid, vg in self.gens]
         self._send(lines + ["SOLVE"])
         # the server answers with @@RESULT, one @@V line per bus, then @@END
         self.last = head = self._read_until("@@RESULT")
@@ -139,9 +164,7 @@ class GridPackMPISolver(_MPIServer):
         V = np.zeros(self.net.n, complex)
         for bus, vm, va in rows["@@V"]:
             V[self.net.idx[int(bus)]] = float(vm) * np.exp(1j * np.deg2rad(float(va)))
-        ok = head.get("ok") == "1" and len(rows["@@V"]) == self.net.n
-        self.last_qlim = self.net.q_limits_at(V, qd) if self.qlim and ok else {}
-        return V, 0, ok
+        return V, head.get("ok") == "1" and len(rows["@@V"]) == self.net.n
 
 
 # ---------------------------------------------------------------- dynamic simulation
