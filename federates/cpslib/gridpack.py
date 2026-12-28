@@ -210,6 +210,8 @@ DSF_XML = """<?xml version="1.0" encoding="utf-8"?>
 def dsf_events(event, topo, dt):
     """Scheduled grid events in GridPACK's input format; times are put on the integration grid
     (GridPACK matches them to the step times)."""
+    if not isinstance(event, dict):        # several events
+        return [line for e in event for line in dsf_events(e, topo, dt)]
     on_grid = lambda t: round(round(t / dt) * dt, 9)
     kind = event.get("type")
     if kind == "bus_fault":

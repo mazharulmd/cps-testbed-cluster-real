@@ -31,7 +31,7 @@ os.makedirs(RESULTS, exist_ok=True)
 sys.path.insert(0, FED)
 from cpslib.network import Network  # noqa: E402
 from cpslib.placement import optimal_placement  # noqa: E402
-from cpslib import cluster, grids  # noqa: E402
+from cpslib import cluster, grids, timeline  # noqa: E402
 from cpslib import profile as voltage_profile  # noqa: E402
 
 # install/configure.py writes the cluster layout; the dashboard's cluster settings go through it
@@ -54,6 +54,10 @@ def auth(creds: Optional[HTTPBasicCredentials] = Depends(security)):
 
 
 # ------------------------------------------------------------------ experiment queue
+EVENT = (r"^(none|avr:\d+:[0-9.]+:[0-9.]+|load:\d+:-?[0-9.]+:[0-9.]+|"
+         r"fault:\d+:[0-9.]+:[0-9.]+|line:\d+:\d+:[0-9.]+|gen:\d+:[0-9.]+)$")
+
+
 class RunRequest(BaseModel):
     case: str = Field("14", pattern=r"^[A-Za-z0-9_-]{1,48}$")   # 14..300, ieee14..ieee300 or an uploaded grid id
     name: str = Field("web", pattern=r"^[A-Za-z0-9_-]{1,40}$")
@@ -81,8 +85,9 @@ class RunRequest(BaseModel):
     control: str = Field("on", pattern=r"^(on|off)$")
     vmin: float = Field(0.94, ge=0.5, le=1.0)
     vmax: float = Field(1.08, ge=1.0, le=1.5)
-    event: str = Field("none", pattern=r"^(none|avr:\d+:[0-9.]+:[0-9.]+|load:\d+:-?[0-9.]+:[0-9.]+|"
-                                      r"fault:\d+:[0-9.]+:[0-9.]+|line:\d+:\d+:[0-9.]+|gen:\d+:[0-9.]+)$")
+    event: str = Field("none", pattern=EVENT)
+    also_event: List[str] = Field([], max_length=20)         # further events, same format as event
+    also_attack: List[scen.Attack] = Field([], max_length=20)
     seed: int = Field(1, ge=1, le=10**6)
     mpi_np: Optional[int] = Field(None, ge=1, le=1024)     # default: the cluster's default MPI ranks
     noise_mag: float = Field(0.001, ge=0, le=0.05)
@@ -99,6 +104,9 @@ class RunRequest(BaseModel):
                             start=self.attack_start, end=self.attack_end, delay_ms=self.attack_delay,
                             record_s=self.record_s, ramp_s=self.ramp_s, vset=self.attack_vset)
         self.record_s = attack.record_s
+        for text in self.also_event:
+            if text == "none" or not re.match(EVENT, text):
+                raise ValueError(f"bad event '{text}'")
         return self
 
     def argv(self):
@@ -107,6 +115,15 @@ class RunRequest(BaseModel):
             if k == "qlim":
                 if not v:
                     a.append("--no-qlim")
+                continue
+            if k == "also_event":
+                for text in v:
+                    a += ["--also-event", text]
+                continue
+            if k == "also_attack":
+                for attack in self.also_attack:
+                    if attack.type != "none":
+                        a += ["--also-attack", attack.model_dump_json(exclude_none=True)]
                 continue
             if v is None or k == "case":
                 continue
@@ -251,13 +268,14 @@ def queue_run(req: RunRequest, source=None):
         raise HTTPException(422, str(e))
     label = info["name"]
     buses, gens = set(info["bus_ids"]), set(info["gens"])
-    if req.target is not None and req.target not in buses:
-        raise HTTPException(422, f"target bus {req.target} is not in {label} "
-                                 f"(buses {min(buses)}-{max(buses)})")
-    if (req.attack.startswith("cmd-") or req.attack == "coordinated") and req.target is not None and req.target not in gens:
-        raise HTTPException(422, f"attack '{req.attack}' needs a generator bus; target {req.target} is not a generator bus in {label}")
-    if req.event != "none":
-        kind, bus = req.event.split(":")[:2]
+    for attack, target in [(req.attack, req.target)] + [(a.type, a.target) for a in req.also_attack]:
+        if target is not None and target not in buses:
+            raise HTTPException(422, f"target bus {target} is not in {label} "
+                                     f"(buses {min(buses)}-{max(buses)})")
+        if (attack.startswith("cmd-") or attack == "coordinated") and target is not None and target not in gens:
+            raise HTTPException(422, f"attack '{attack}' needs a generator bus; target {target} is not a generator bus in {label}")
+    for event in [e for e in [req.event] + req.also_event if e != "none"]:
+        kind, bus = event.split(":")[:2]
         bus = int(bus)
         if kind == "avr" and bus not in gens:
             shown = sorted(gens)
@@ -269,7 +287,7 @@ def queue_run(req: RunRequest, source=None):
         if kind == "gen" and bus not in gens:
             raise HTTPException(422, f"bus {bus} is not a generator bus in {label}")
         if kind == "line":
-            to = int(req.event.split(":")[2])
+            to = int(event.split(":")[2])
             lines = {tuple(sorted(l)) for l in grids.lines(req.case)}
             if tuple(sorted((bus, to))) not in lines:
                 raise HTTPException(422, f"there is no line {bus}-{to} in {label}")
@@ -479,13 +497,13 @@ def list_runs(_=Depends(auth)):
         s = json.load(open(p))
         meta = json.load(open(os.path.join(RESULTS, d, "meta.json")))
         a = meta["args"]
-        runs.append({"id": d, "name": s["name"], "case": a["case"], "grid": s.get("case"), "attack": a["attack"],
+        runs.append({"id": d, "name": s["name"], "case": a["case"], "grid": s.get("case"), "attack": timeline.attack_label(meta),
                      "mode": a.get("mode", "qss"),
                      "loss": a["loss"], "mpi_np": a.get("mpi_np"),
                      "gridpack_ms": (s.get("gridpack") or {}).get("solve_ms_mean"),
                      "wall_s": s.get("wall_time_s"),
                      "latency": a["latency"], "bdd": a["bdd"], "control": a["control"], "placement": a["placement"],
-                     "event": a["event"], "violation_s": s["grid"]["true_violation_time_s"],
+                     "event": timeline.event_label(a), "violation_s": s["grid"]["true_violation_time_s"],
                      "detection": s["attack"].get("detection_rate_pct"),
                      "delivery": s["network"]["delivery_ratio"]})
     return runs
@@ -549,6 +567,7 @@ def series(run_id: str, bus: Optional[int] = None, _=Depends(auth)):
         raise HTTPException(404, "bus not in this case")
     out = {"bus": bus, "mode": meta["args"].get("mode", "qss"), "vmax": meta["args"]["vmax"], "vmin": meta["args"]["vmin"],
            "attack_window": [meta["args"]["attack_start"], meta["args"]["attack_end"]] if meta["args"]["attack"] != "none" else None,
+           "attack_windows": timeline.windows(meta),
            "truth": [[float(r["t"]), float(r[col])] for r in truth],
            "truth_max": [[float(r["t"]), max(float(v) for k, v in r.items() if k != "t")] for r in truth]}
     idx = thin(len(est))

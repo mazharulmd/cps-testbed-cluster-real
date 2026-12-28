@@ -27,6 +27,29 @@ NS3_BIN = os.environ.get("CPS_NS3_BIN", "/opt/cps/ns-3/helicstest")
 PY = sys.executable
 
 
+# fields of an attack in a scenario file -> runner options
+ATTACK_FIELDS = {"type": "attack", "target": "target", "fake": "fake", "start": "attack_start", "end": "attack_end",
+                 "delay_ms": "attack_delay", "record_s": "record_s", "ramp_s": "ramp_s", "vset": "attack_vset"}
+ATTACK_DEFAULTS = {"attack": "none", "target": None, "fake": None, "attack_start": 3.0, "attack_end": 8.0,
+                   "attack_delay": 100.0, "record_s": None, "ramp_s": 0.0, "attack_vset": 1.12}
+ATTACKS = ["none", "fdi-simple", "fdi-stealthy", "drop", "delay", "replay", "cmd-drop", "cmd-delay", "cmd-inject",
+           "coordinated"]
+
+
+def attack_options(text):
+    """One --also-attack value -> the runner options of that attack."""
+    try:
+        given = json.loads(text)
+        unknown = set(given) - set(ATTACK_FIELDS)
+        if unknown:
+            raise ValueError(f"unknown field {sorted(unknown)[0]}")
+        if given.get("type") not in ATTACKS:
+            raise ValueError(f"unknown attack type {given.get('type')}")
+    except (ValueError, TypeError) as e:
+        raise argparse.ArgumentTypeError(f"bad --also-attack: {e}")
+    return dict(ATTACK_DEFAULTS, **{ATTACK_FIELDS[k]: v for k, v in given.items()})
+
+
 def parse_args(argv=None):
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--case", default="14", help="IEEE case (14, 30, 39, 57, 118, 300) or a label for --grid")
@@ -59,8 +82,7 @@ def parse_args(argv=None):
     a.add_argument("--jitter", type=float, default=2.0, help="per-frame random delay (ms)")
     a.add_argument("--loss", type=float, default=0.0, help="packet loss rate per link, 0-1")
     a.add_argument("--pdc-wait", type=float, default=20.0, help="PDC wait window (ms)")
-    a.add_argument("--attack", default="none", choices=["none", "fdi-simple", "fdi-stealthy", "drop", "delay",
-                                                       "replay", "cmd-drop", "cmd-delay", "cmd-inject", "coordinated"])
+    a.add_argument("--attack", default="none", choices=ATTACKS)
     a.add_argument("--target", type=int, default=None,
                    help="attacked bus (default: highest voltage; replay: all PMUs; cmd-*/coordinated: nearest generator)")
     a.add_argument("--fake", type=float, default=None, help="voltage the attacker wants the CC to see (pu)")
@@ -80,6 +102,11 @@ def parse_args(argv=None):
     a.add_argument("--event", default="none",
                    help="none | avr:<gen bus>:<vset>:<t> | load:<bus>:<percent>:<t> (qss) | "
                         "fault:<bus>:<duration s>:<t> | line:<from>:<to>:<t> | gen:<bus>:<t> (dynamic)")
+    a.add_argument("--also-event", action="append", default=[], metavar="EVENT",
+                   help="a further grid event, same format as --event (repeatable)")
+    a.add_argument("--also-attack", action="append", default=[], metavar="JSON", type=attack_options,
+                   help='a further attack, e.g. \'{"type": "delay", "target": 49, "start": 5, "end": 8}\'; the '
+                        "fields of a scenario file's attack (repeatable)")
     a.add_argument("--seed", type=int, default=1)
     a.add_argument("--out", default=os.environ.get("CPS_RESULTS", os.path.join(HERE, "..", "results", "runs")))
     args = a.parse_args(argv)
@@ -134,6 +161,20 @@ def free_port(base):
     raise RuntimeError("no free HELICS port")
 
 
+def operating_point(net, events):
+    """Setpoints (dict) and loads (None = base case) with these events in effect."""
+    vset, pd, qd = {}, None, None
+    for e in sorted(events, key=lambda e: e.get("t", 0)):
+        if e["type"] == "avr_fault":
+            vset[e["bus"]] = e["vset"]
+        elif e["type"] == "load_step":
+            if pd is None:
+                pd = np.array([b["pd"] for b in net.buses]); qd = np.array([b["qd"] for b in net.buses])
+            i = net.idx[e["bus"]]
+            pd[i] *= 1 + e["pct"] / 100; qd[i] *= 1 + e["pct"] / 100
+    return vset, pd, qd
+
+
 def build_attack(args, layout, V0, event):
     """Pure attack config/plan/target builder; no HELICS or run directory.
 
@@ -142,6 +183,7 @@ def build_attack(args, layout, V0, event):
     Legacy dictionaries omit new optional keys when their behavior is unchanged.
     """
     net = layout.net
+    events = [event] if isinstance(event, dict) else list(event)
     record_s = getattr(args, "record_s", None)
     ramp_s = getattr(args, "ramp_s", 0)
     forged = getattr(args, "attack_vset", 1.12)
@@ -158,12 +200,9 @@ def build_attack(args, layout, V0, event):
         raise ValueError("replay record_s requires attack start > 0")
     # the attacker plans against the operating point it will face (including the event)
     V_plan = V0
-    if event["type"] == "avr_fault":
-        V_plan, _, _ = net.solve_pf(vset={event["bus"]: event["vset"]}, qlim=qlim)
-    elif event["type"] == "load_step":
-        pd = np.array([b["pd"] for b in net.buses]); qd = np.array([b["qd"] for b in net.buses])
-        i = net.idx[event["bus"]]; pd[i] *= 1 + event["pct"] / 100; qd[i] *= 1 + event["pct"] / 100
-        V_plan, _, _ = net.solve_pf(pd, qd, qlim=qlim)
+    if any(e["type"] in ("avr_fault", "load_step") for e in events):
+        vset, pd, qd = operating_point(net, events)
+        V_plan, _, _ = net.solve_pf(pd, qd, vset=vset, qlim=qlim)
     target = args.target or net.bus_ids[int(np.argmax(np.abs(V_plan)))]
     if args.attack.startswith("cmd-") or args.attack == "coordinated":
         gens = {g["bus"] for g in net.gens if g["status"]}
@@ -203,15 +242,8 @@ def build_attack(args, layout, V0, event):
         if args.attack == "coordinated":
             # Use only events already in effect before the forgery. The forged
             # setpoint overrides an earlier AVR fault at the same generator.
-            vset, pd, qd = {}, None, None
-            if event.get("t", float("inf")) < args.attack_start:
-                if event["type"] == "avr_fault":
-                    vset[event["bus"]] = event["vset"]
-                elif event["type"] == "load_step":
-                    pd = np.array([b["pd"] for b in net.buses])
-                    qd = np.array([b["qd"] for b in net.buses])
-                    i = net.idx[event["bus"]]
-                    pd[i] *= 1 + event["pct"] / 100; qd[i] *= 1 + event["pct"] / 100
+            vset, pd, qd = operating_point(
+                net, [e for e in events if e.get("t", float("inf")) < args.attack_start])
             pre, _, ok_pre = net.solve_pf(pd, qd, vset=vset, qlim=qlim)
             vset[target] = forged
             after, _, ok_after = net.solve_pf(pd, qd, vset=vset, qlim=qlim)
@@ -235,7 +267,13 @@ def build_configs(args, run_dir, cl, port):
     layout = PmuLayout(net, pmu_buses)
     V0, _, _ = net.solve_pf(qlim=args.qlim)
     event = parse_event(args.event)
-    attack, plan, target = build_attack(args, layout, V0, event)
+    more_events = [e for e in map(parse_event, args.also_event) if e["type"] != "none"]
+    events = [event] + more_events
+    attack, plan, target = build_attack(args, layout, V0, events)
+    planned = [(attack, plan, target)] + [
+        build_attack(argparse.Namespace(**dict(vars(args), **extra)), layout, V0, events)
+        for extra in args.also_attack if extra["attack"] != "none"]
+    kinds = [args.attack] + [x["attack"] for x in args.also_attack if x["attack"] != "none"]
 
     def link_delay():
         return round(args.latency * rng.uniform(1 - args.latency_spread, 1 + args.latency_spread), 3)
@@ -248,6 +286,8 @@ def build_configs(args, run_dir, cl, port):
                     for pm in layout.pmus],
            "gens": [{"bus": g, "delay_ms": link_delay()} for g in gens],
            "helics_core_init": cluster.core_init(cl, cl["placement"].get("ns3", cl["head"]), port)}
+    if len(planned) > 1:
+        ns3["more_attacks"] = [a for a, _, _ in planned[1:]]
     grid_step = args.grid_step if args.grid_step is not None else (1 / args.rate if args.mode == "dynamic" else 0.5)
     ack_timeout = args.ack_timeout_s if args.ack_timeout_s is not None else default_ack_timeout(
         max((g["delay_ms"] for g in ns3["gens"]), default=0), grid_step, args.rate)
@@ -265,11 +305,19 @@ def build_configs(args, run_dir, cl, port):
            "helics_port": port, "helics_core_init": cluster.core_init(cl, cl["placement"].get("grid", cl["head"]), port),
            "cc_core_init": cluster.core_init(cl, cl["placement"].get("cc", cl["head"]), port),
            "qlim": args.qlim}
-    if args.mode == "dynamic" and event["type"] == "load_step":
-        raise SystemExit("load steps are available in the quasi-steady-state mode only")
-    if args.mode == "qss" and event["type"] in ("bus_fault", "line_trip", "gen_trip"):
-        raise SystemExit(f"{event['type'].replace('_', ' ')} events need --mode dynamic")
-    meta = {"args": vars(args), "target_bus": target, "attack_plan": plan, "grid_name": grid_name(args, topo),
+    if more_events:
+        run["more_events"] = more_events
+    for e in events:
+        if args.mode == "dynamic" and e["type"] == "load_step":
+            raise SystemExit("load steps are available in the quasi-steady-state mode only")
+        if args.mode == "qss" and e["type"] in ("bus_fault", "line_trip", "gen_trip"):
+            raise SystemExit(f"{e['type'].replace('_', ' ')} events need --mode dynamic")
+    meta = {"args": vars(args), "target_bus": target, "attack_plan": plan,
+            "attacks": [{"type": k, "target_bus": tgt, "window_s": [a["start"], a["end"]],
+                         "compromised_pmus": p["compromised_pmus"] if p else a.get("targets", []),
+                         "generator_targets": a.get("gen_targets", [])}
+                        for k, (a, p, tgt) in zip(kinds, planned) if k != "none"],
+            "grid_name": grid_name(args, topo),
             "cluster": {"placement": {r: cl["placement"].get(r, cl["head"]) for r in ("broker", "grid", "ns3", "cc")},
                         "mpi_np": args.mpi_np, "mpi_hosts": [n["host"] for n in cl["nodes"]], "helics_port": port},
             "pmus": layout.describe(), "n_buses": net.n, "n_branches": len(net.branches),
@@ -387,7 +435,9 @@ def analyze(run_dir, meta, codes, wall):
     # state estimation accuracy (clean data) and detection
     errs, missed = [], 0
     ast, aend = args["attack_start"], args["attack_end"]
-    in_atk = lambda t: args["attack"] != "none" and ast <= t < aend
+    windows = [a["window_s"] for a in meta.get("attacks", [])]
+    in_atk = lambda t: any(a <= t < b for a, b in windows)
+    in_first = lambda t: args["attack"] != "none" and ast <= t < aend
     for r in est:
         t = float(r["t"])
         if in_atk(t):
@@ -398,9 +448,9 @@ def analyze(run_dir, meta, codes, wall):
         true_viol = any(not (vmin <= float(v) <= vmax) for k, v in truth[max(int(np.searchsorted(tt, t + 1e-9) - 1), 0)].items() if k != "t")
         if true_viol and int(r["violations"]) == 0:
             missed += 1
-    alarms_in = [int(r["first_alarm"]) for r in cc if in_atk(float(r["t"]))]
+    alarms_in = [int(r["first_alarm"]) for r in cc if in_first(float(r["t"]))]
     alarms_out = [int(r["first_alarm"]) for r in cc if not in_atk(float(r["t"]))]
-    first_alarm = next((float(r["t"]) for r in cc if in_atk(float(r["t"])) and r["first_alarm"] == "1"), None)
+    first_alarm = next((float(r["t"]) for r in cc if in_first(float(r["t"])) and r["first_alarm"] == "1"), None)
     lat = [float(r["release_t"]) - float(r["t"]) for r in cc]
     s["control_center"] = {
         "sets_processed": len(cc),
@@ -422,8 +472,8 @@ def analyze(run_dir, meta, codes, wall):
     atk = {"type": args["attack"]}
     attack_cfg = json.load(open(os.path.join(run_dir, "ns3_config.json")))["attack"]
     if args["attack"] != "none":
-        seen = [float(r[f"v{tgt}"]) for r in est if in_atk(float(r["t"]))]
-        true = [true_at(float(r["t"]), tgt) for r in est if in_atk(float(r["t"]))]
+        seen = [float(r[f"v{tgt}"]) for r in est if in_first(float(r["t"]))]
+        true = [true_at(float(r["t"]), tgt) for r in est if in_first(float(r["t"]))]
         atk.update({"target_bus": tgt, "window_s": [ast, aend],
                     "compromised_pmus": meta["attack_plan"]["compromised_pmus"] if meta["attack_plan"] else
                     attack_cfg["targets"],
@@ -443,6 +493,15 @@ def analyze(run_dir, meta, codes, wall):
     if args["attack"] in ("cmd-inject", "coordinated"):
         atk.update(vset=attack_cfg["vset"], forged_source="impersonated CC socket over generator UDP link")
     s["attack"] = atk
+    if len(meta.get("attacks", [])) > 1:
+        # alarms are counted per window; where windows overlap they cannot be told apart
+        s["attacks"] = []
+        for a in meta["attacks"]:
+            inside = [r for r in cc if a["window_s"][0] <= float(r["t"]) < a["window_s"][1]]
+            first = next((float(r["t"]) for r in inside if r["first_alarm"] == "1"), None)
+            s["attacks"].append(dict(a, detection_rate_pct=round(
+                100 * float(np.mean([int(r["first_alarm"]) for r in inside])), 1) if inside else 0,
+                time_to_detect_s=round(first - a["window_s"][0], 3) if first is not None else None))
     s["control_center"]["se_sigma"] = (meta.get("control_center") or {}).get("se_sigma")
     for name in ("telemetry_s", "ack_timeout_s"):
         s["control_center"][name] = (meta.get("control_center") or {}).get(name)

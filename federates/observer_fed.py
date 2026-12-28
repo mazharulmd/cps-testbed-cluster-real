@@ -14,6 +14,7 @@ import json, os, sys, time
 import helics as h
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from cpslib import timeline
 from cpslib.inside import Inside
 
 
@@ -87,9 +88,10 @@ def main(cfg_path):
         gstep = max(1, len(truth) // 900)   # and the per-grid-step ones (dynamic: 30 per second)
         write_atomic(live_path, {
             "run_id": os.path.basename(out), "name": a["name"], "grid": meta["grid_name"], "t": t, "duration": T,
-            "done": done, "bus": bus, "vmax": a["vmax"], "vmin": a["vmin"], "attack": a["attack"],
+            "done": done, "bus": bus, "vmax": a["vmax"], "vmin": a["vmin"], "attack": timeline.attack_label(meta),
             "attack_window": [a["attack_start"], a["attack_end"]] if a["attack"] != "none" else None,
-            "event": a["event"], "mpi_np": a.get("mpi_np"), "cluster": meta.get("cluster"),
+            "attack_windows": timeline.windows(meta),
+            "event": timeline.event_label(a), "mpi_np": a.get("mpi_np"), "cluster": meta.get("cluster"),
             "mode": a.get("mode", "qss"),
             "truth": [[tt, v[i]] for tt, v in truth[::gstep]],
             "estimate": [[tt, v[i]] for tt, v in est[::gstep]],

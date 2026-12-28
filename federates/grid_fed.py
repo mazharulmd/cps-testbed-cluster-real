@@ -43,12 +43,12 @@ def main(cfg_path):
     qlim = cfg.get("qlim", True)
     solver, dynamic = None, cfg.get("mode") == "dynamic"
     mpi = cfg.get("mpi") or {}
-    ev = cfg.get("event") or {}
+    events = [e for e in [cfg.get("event") or {}] + cfg.get("more_events", []) if e]
     if dynamic:
         if not server_available(DSF_SERVER):
             sys.exit("[GRID] dynamic mode needs GridPACK's dsf_server (CPS_DSF_SERVER)")
         solver = GridPackDynamicSolver(net, topo, os.path.join(out, "gridpack"), cfg.get("grid_dir"),
-                                       T, dt, ev, mpi.get("np", 1), mpi.get("hostfile"),
+                                       T, dt, events, mpi.get("np", 1), mpi.get("hostfile"),
                                        cfg.get("dyn_step", 0.005), qlim=qlim)
         print(f"[GRID] GridPACK dsf_server: {solver.ready.get('nranks')} MPI ranks, {solver.ready.get('ngen')} "
               f"machines ({solver.machine_info['source']}), integration step {1000 * solver.dt:.3f} ms, "
@@ -139,23 +139,24 @@ def main(cfg_path):
         walk = walk + lp["walk"] * np.sqrt(dt) * rng.standard_normal(net.n)
         scale = 1 + lp["amplitude"] * np.sin(2 * np.pi * t / lp["period"]) + walk
         pd, qd = (pd0.copy(), qd0.copy()) if dynamic else (pd0 * scale, qd0 * scale)   # dynamic: constant-impedance loads
-        if ev.get("type") == "load_step" and t >= ev["t"]:
-            i = net.idx[ev["bus"]]
-            pd[i] *= 1 + ev["pct"] / 100; qd[i] *= 1 + ev["pct"] / 100
-        if ev.get("type") == "avr_fault" and ev.get("t") <= t and not ev.get("_done"):
-            vset[ev["bus"]] = ev["vset"]; ev["_done"] = True
-            if dynamic:
-                solver.set_vset(ev["bus"], ev["vset"])
-            aw.writerow([t, ev["bus"], ev["vset"], "", "", "event: AVR setpoint fault", ""])
-            applied_now.append({"gen_bus": ev["bus"], "vset": ev["vset"], "reason": "event: AVR setpoint fault"})
-            print(f"[GRID] t={t:.2f}s EVENT: AVR fault at gen {ev['bus']}, vset -> {ev['vset']}", flush=True)
-        if dynamic and ev.get("type") in ("bus_fault", "line_trip", "gen_trip") and ev["t"] <= t and not ev.get("_done"):
-            ev["_done"] = True     # applied inside GridPACK at its scheduled time; logged here
-            if ev["type"] == "line_trip":       # GridPACK opens every parallel circuit, as dsf_events
-                open_branches |= layout.branches_between(ev["from"], ev["to"])
-            aw.writerow([ev["t"], ev.get("bus", ev.get("from", "")), "", "", "", f"event: {ev['type'].replace('_', ' ')}", ""])
-            applied_now.append({"gen_bus": ev.get("bus", ev.get("from")), "reason": f"event: {ev['type'].replace('_', ' ')}"})
-            print(f"[GRID] t={t:.2f}s EVENT: {ev['type']} {ev}", flush=True)
+        for ev in events:
+            if ev.get("type") == "load_step" and t >= ev["t"]:
+                i = net.idx[ev["bus"]]
+                pd[i] *= 1 + ev["pct"] / 100; qd[i] *= 1 + ev["pct"] / 100
+            if ev.get("type") == "avr_fault" and ev.get("t") <= t and not ev.get("_done"):
+                vset[ev["bus"]] = ev["vset"]; ev["_done"] = True
+                if dynamic:
+                    solver.set_vset(ev["bus"], ev["vset"])
+                aw.writerow([t, ev["bus"], ev["vset"], "", "", "event: AVR setpoint fault", ""])
+                applied_now.append({"gen_bus": ev["bus"], "vset": ev["vset"], "reason": "event: AVR setpoint fault"})
+                print(f"[GRID] t={t:.2f}s EVENT: AVR fault at gen {ev['bus']}, vset -> {ev['vset']}", flush=True)
+            if dynamic and ev.get("type") in ("bus_fault", "line_trip", "gen_trip") and ev["t"] <= t and not ev.get("_done"):
+                ev["_done"] = True     # applied inside GridPACK at its scheduled time; logged here
+                if ev["type"] == "line_trip":       # GridPACK opens every parallel circuit, as dsf_events
+                    open_branches |= layout.branches_between(ev["from"], ev["to"])
+                aw.writerow([ev["t"], ev.get("bus", ev.get("from", "")), "", "", "", f"event: {ev['type'].replace('_', ' ')}", ""])
+                applied_now.append({"gen_bus": ev.get("bus", ev.get("from")), "reason": f"event: {ev['type'].replace('_', ' ')}"})
+                print(f"[GRID] t={t:.2f}s EVENT: {ev['type']} {ev}", flush=True)
         # solve
         V, it, ok, used = None, 0, False, cfg["solver"]
         t_solve = time.time()

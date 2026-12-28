@@ -60,6 +60,16 @@ attack:
                             # coordinated: stealthy FDI planned AFTER forged-setpoint power flow,
                             # showing the pre-attack target voltage; adaptive ref when PMU is owned.
 
+# Multi-stage scenarios: any number of further events and attacks, with the fields above.
+# They may overlap; attacks are applied to a frame in the order given here.
+more_events: []
+# more_events:
+#   - {type: load_step, bus: 59, pct: 30, t: 6}
+more_attacks: []
+# more_attacks:
+#   - {type: delay, target: 25, delay_ms: 100, start: 6, end: 8}
+#   - {type: cmd-drop, target: 49, start: 8, end: 9}
+
 control:
   bdd: true                  # chi-square bad data detection with removal of suspicious PMUs
   voltage_control: true      # send generator setpoint commands on voltage violations

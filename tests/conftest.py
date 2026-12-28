@@ -91,7 +91,8 @@ def run_request_model():
     new name used by RunRequest only has to be added here.
     """
     import ast
-    from typing import Optional
+    import re
+    from typing import List, Optional
 
     from pydantic import BaseModel, Field, model_validator
 
@@ -102,6 +103,7 @@ def run_request_model():
     tree = ast.parse(path.read_text())
     model = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "RunRequest")
     namespace = {"BaseModel": BaseModel, "Field": Field, "model_validator": model_validator,
-                 "Optional": Optional, "scen": scenario, "grids": grids}
-    exec(compile(ast.Module(body=[model], type_ignores=[]), str(path), "exec"), namespace)
+                 "Optional": Optional, "List": List, "re": re, "scen": scenario, "grids": grids}
+    pattern = next(n for n in tree.body if isinstance(n, ast.Assign) and n.targets[0].id == "EVENT")
+    exec(compile(ast.Module(body=[pattern, model], type_ignores=[]), str(path), "exec"), namespace)
     return namespace["RunRequest"]

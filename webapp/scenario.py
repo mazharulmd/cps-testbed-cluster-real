@@ -49,6 +49,20 @@ class Event(Strict):
             raise ValueError("event 'line_trip' needs bus and to (the two ends of the line)")
         return self
 
+    def option(self):
+        """The runner's --event value."""
+        if self.type == "avr_fault":
+            return f"avr:{self.bus}:{self.vset}:{self.t}"
+        if self.type == "load_step":
+            return f"load:{self.bus}:{self.pct}:{self.t}"
+        if self.type == "bus_fault":
+            return f"fault:{self.bus}:{self.duration}:{self.t}"
+        if self.type == "line_trip":
+            return f"line:{self.bus}:{self.to}:{self.t}"
+        if self.type == "gen_trip":
+            return f"gen:{self.bus}:{self.t}"
+        return "none"
+
 
 class Attack(Strict):
     type: Literal["none", "fdi-simple", "fdi-stealthy", "delay", "drop", "replay",
@@ -98,32 +112,24 @@ class Scenario(Strict):
     network: NetworkCfg = NetworkCfg()
     event: Event = Event()
     attack: Attack = Attack()
+    more_events: List[Event] = Field([], max_length=20)      # multi-stage scenarios
+    more_attacks: List[Attack] = Field([], max_length=20)
     control: Control = Control()
     qlim: bool = True
 
     @model_validator(mode="after")
     def _mode(self):
-        if self.mode == "qss" and self.event.type in DYNAMIC_EVENTS:
-            raise ValueError(f"event '{self.event.type}' needs mode: dynamic")
-        if self.mode == "dynamic" and self.event.type == "load_step":
-            raise ValueError("event 'load_step' is available with mode: qss only")
+        for event in [self.event] + self.more_events:
+            if self.mode == "qss" and event.type in DYNAMIC_EVENTS:
+                raise ValueError(f"event '{event.type}' needs mode: dynamic")
+            if self.mode == "dynamic" and event.type == "load_step":
+                raise ValueError("event 'load_step' is available with mode: qss only")
         if self.mode == "dynamic" and self.solver != "gridpack":
             raise ValueError("mode: dynamic needs solver: gridpack")
         return self
 
     def run_args(self):
         """Fields of the experiment API's RunRequest."""
-        ev = "none"
-        if self.event.type == "avr_fault":
-            ev = f"avr:{self.event.bus}:{self.event.vset}:{self.event.t}"
-        elif self.event.type == "load_step":
-            ev = f"load:{self.event.bus}:{self.event.pct}:{self.event.t}"
-        elif self.event.type == "bus_fault":
-            ev = f"fault:{self.event.bus}:{self.event.duration}:{self.event.t}"
-        elif self.event.type == "line_trip":
-            ev = f"line:{self.event.bus}:{self.event.to}:{self.event.t}"
-        elif self.event.type == "gen_trip":
-            ev = f"gen:{self.event.bus}:{self.event.t}"
         return {
             "case": self.grid, "name": self.name, "duration": self.duration, "mode": self.mode,
             "grid_step": self.grid_step,
@@ -135,7 +141,9 @@ class Scenario(Strict):
             "attack_start": self.attack.start, "attack_end": self.attack.end, "attack_delay": self.attack.delay_ms,
             "record_s": self.attack.record_s, "ramp_s": self.attack.ramp_s, "attack_vset": self.attack.vset,
             "bdd": "on" if self.control.bdd else "off", "control": "on" if self.control.voltage_control else "off",
-            "vmin": self.control.vmin, "vmax": self.control.vmax, "event": ev, "seed": self.seed,
+            "vmin": self.control.vmin, "vmax": self.control.vmax, "event": self.event.option(), "seed": self.seed,
+            "also_event": [e.option() for e in self.more_events if e.type != "none"],
+            "also_attack": [a.model_dump(exclude_none=True) for a in self.more_attacks if a.type != "none"],
             "noise_mag": self.pmu.noise_mag, "noise_ang": self.pmu.noise_ang,
             "se_sigma": self.control.se_sigma, "qlim": self.qlim,
             "telemetry_s": self.control.telemetry_s, "ack_timeout_s": self.control.ack_timeout_s,

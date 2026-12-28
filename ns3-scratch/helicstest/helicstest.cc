@@ -281,21 +281,27 @@ static std::vector<Stat> stats;                      // per PMU, same order as p
 static uint64_t setsReleased = 0, setsComplete = 0;
 static double releaseLatSum = 0;                     // s, over released sets
 
-// attack: applied to frames of the target PMUs between start and end
-static std::string atkType = "none";
-static double atkStart = 0, atkEnd = 0, atkDelayMs = 0;
-static std::set<uint32_t> atkBuses;
-static std::map<uint32_t, std::vector<std::pair<uint32_t, cplx>>> atkDeltas;
-// adaptive FDI: sensitivities h per channel; c is recomputed from the target's voltage
-static std::map<uint32_t, std::vector<std::pair<uint32_t, cplx>>> atkCoef;
-static int64_t atkRefBus = -1;
-static uint32_t atkRefCh = 0;
-static double atkVFake = 0;
-static double atkRecordS = 0, atkRampS = 0, atkVset = 1.12;
-static std::set<uint32_t> atkGenBuses;
-// Noisy phasors only: each replay gets the current frame index/time at Sample().
-static std::map<uint32_t, std::vector<std::vector<cplx>>> atkRecording;
-static std::map<uint32_t, size_t> atkReplayPos;
+// One attack of the run, active on its targets between start and end. A run can have several,
+// overlapping or not; they are applied to a frame in the order of the configuration.
+struct Attack
+{
+  std::string type = "none";
+  double start = 0, end = 0, delayMs = 0, recordS = 0, rampS = 0, vset = 1.12;
+  std::set<uint32_t> buses, genBuses;                // target PMUs and generators
+  std::map<uint32_t, std::vector<std::pair<uint32_t, cplx>>> deltas;
+  // adaptive FDI: sensitivities h per channel; c is recomputed from the target's voltage
+  std::map<uint32_t, std::vector<std::pair<uint32_t, cplx>>> coef;
+  int64_t refBus = -1;
+  uint32_t refCh = 0;
+  double vFake = 0;
+  // Noisy phasors only: each replay gets the current frame index/time at Sample().
+  std::map<uint32_t, std::vector<std::vector<cplx>>> recording;
+  std::map<uint32_t, size_t> replayPos;
+
+  bool active (double t) const { return type != "none" && t >= start && t < end; }
+  bool fdi () const { return type == "fdi" || type == "coordinated"; }
+};
+static std::vector<Attack> attacks;
 static uint64_t replayed = 0, cmdsDropped = 0, cmdsDelayed = 0, cmdsForged = 0;
 
 void
@@ -373,19 +379,21 @@ void
 Sample (uint64_t k)
 {
   double t = k / rate;
-  bool atkOn = atkType != "none" && t >= atkStart && t < atkEnd;
-  bool fdi = atkType == "fdi" || atkType == "coordinated";
-  double scale = atkRampS > 0 ? std::min (1.0, std::max (0.0, (t - atkStart) / atkRampS)) : 1.0;
-  cplx c (0, 0);
-  bool adaptive = false;
-  if (atkOn && fdi && atkRefBus >= 0)
-    for (size_t i = 0; i < pmus.size (); ++i)
-      if (pmus[i].bus == uint32_t (atkRefBus) && atkRefCh < state[i].size ())
-        {
-          cplx v = state[i][atkRefCh];
-          c = std::polar (atkVFake - std::abs (v), std::arg (v));
-          adaptive = true;
-        }
+  std::vector<cplx> shift (attacks.size (), cplx (0, 0));      // adaptive FDI: state change of this frame
+  std::vector<bool> adaptive (attacks.size (), false);
+  for (size_t n = 0; n < attacks.size (); ++n)
+    {
+      const Attack &a = attacks[n];
+      if (!a.active (t) || !a.fdi () || a.refBus < 0)
+        continue;
+      for (size_t i = 0; i < pmus.size (); ++i)
+        if (pmus[i].bus == uint32_t (a.refBus) && a.refCh < state[i].size ())
+          {
+            cplx v = state[i][a.refCh];
+            shift[n] = std::polar (a.vFake - std::abs (v), std::arg (v));
+            adaptive[n] = true;
+          }
+    }
   for (size_t i = 0; i < pmus.size (); ++i)
     {
       Pmu &p = pmus[i];
@@ -393,38 +401,54 @@ Sample (uint64_t k)
       for (cplx &c : ph)
         c = std::polar (std::abs (c) * (1 + noiseMag * noise->GetValue ()),
                         std::arg (c) + noiseAng * noise->GetValue ());
-      if (atkType == "replay" && atkBuses.count (p.bus) && t >= atkStart - atkRecordS && t < atkStart)
-        atkRecording[p.bus].push_back (ph);
-      bool attacked = atkOn && atkBuses.count (p.bus);
-      if (atkType == "replay" && atkRecording[p.bus].empty ())
-        attacked = false; // a sub-frame recording window may contain no samples
       double extraMs = 0;
-      if (attacked)
+      bool dropped = false, touched = false;
+      for (size_t n = 0; n < attacks.size (); ++n)
+        {
+          Attack &a = attacks[n];
+          if (!a.buses.count (p.bus))
+            continue;
+          if (a.type == "replay" && t >= a.start - a.recordS && t < a.start)
+            a.recording[p.bus].push_back (ph);
+          if (!a.active (t))
+            continue;
+          if (a.type == "replay" && a.recording[p.bus].empty ())
+            continue; // a sub-frame recording window may contain no samples
+          touched = true;
+          double scale = a.rampS > 0 ? std::min (1.0, std::max (0.0, (t - a.start) / a.rampS)) : 1.0;
+          if (a.type == "drop")
+            dropped = true;
+          else if (a.fdi () && adaptive[n])
+            {
+              for (auto &[ch, h] : a.coef[p.bus])
+                if (ch < ph.size ())
+                  ph[ch] += scale * h * shift[n];
+            }
+          else if (a.fdi ())
+            {
+              for (auto &[ch, d] : a.deltas[p.bus])
+                if (ch < ph.size ())
+                  ph[ch] += scale * d;
+            }
+          else if (a.type == "replay")
+            {
+              auto &recording = a.recording[p.bus];
+              ph = recording[a.replayPos[p.bus]++ % recording.size ()];
+              replayed++;
+            }
+          else if (a.type == "delay")
+            extraMs += a.delayMs;
+        }
+      if (touched)
         {
           recs[{k, p.id}].attacked = true;
           stats[i].attacked++;
-          if (atkType == "drop")
-            {
-              recs[{k, p.id}].status = "dropped_by_attack";
-              stats[i].dropped++;
-              continue;
-            }
-          if (fdi && adaptive)
-            for (auto &[ch, h] : atkCoef[p.bus])
-              if (ch < ph.size ())
-                ph[ch] += scale * h * c;
-          if (fdi && !adaptive)
-            for (auto &[ch, d] : atkDeltas[p.bus])
-              if (ch < ph.size ())
-                ph[ch] += scale * d;
-          if (atkType == "replay")
-            {
-              auto &recording = atkRecording[p.bus];
-              ph = recording[atkReplayPos[p.bus]++ % recording.size ()];
-              replayed++;
-            }
-          if (atkType == "delay")
-            extraMs = atkDelayMs;
+        }
+      if (dropped)
+        {
+          recs[{k, p.id}].status = "dropped_by_attack";
+          stats[i].dropped++;
+          continue;
         }
       json arr = json::array ();
       for (cplx &c : ph)
@@ -523,34 +547,40 @@ SendCommand (json cmd)
     return;
   cmdSent++;
   double t = Simulator::Now ().GetSeconds ();
-  if (t >= atkStart && t < atkEnd && atkGenBuses.count (bus))
+  double extraMs = 0;
+  for (const Attack &a : attacks)
     {
-      if (atkType == "cmd-drop")
+      if (!a.active (t) || !a.genBuses.count (bus))
+        continue;
+      if (a.type == "cmd-drop")
         {
           cmdsDropped++;
           return;
         }
-      if (atkType == "cmd-delay")
-        {
-          cmdsDelayed++;
-          Simulator::Schedule (Seconds (atkDelayMs / 1000.0), &TransmitCommand, cmd);
-          return;
-        }
+      if (a.type == "cmd-delay")
+        extraMs += a.delayMs;
+    }
+  if (extraMs > 0)
+    {
+      cmdsDelayed++;
+      Simulator::Schedule (Seconds (extraMs / 1000.0), &TransmitCommand, cmd);
+      return;
     }
   TransmitCommand (cmd);
 }
 
 void
-ForgeCommands ()
+ForgeCommands (size_t n)
 {
+  const Attack &a = attacks[n];
   // Attacker impersonates the CC using its source socket. The forged packet
   // traverses the normal UDP generator link; cc/commands never contains it.
-  for (uint32_t bus : atkGenBuses)
+  for (uint32_t bus : a.genBuses)
     {
       if (!genAddr.count (bus))
         continue;
-      json cmd = {{"id", "attack:forged:" + std::to_string (bus)}, {"gen_bus", bus},
-                  {"vset", atkVset}, {"issued_t", atkStart}, {"reason", "attack: forged command"}};
+      std::string id = "attack:forged:" + (n ? std::to_string (n + 1) + ":" : std::string ()) + std::to_string (bus);
+      json cmd = {{"id", id}, {"gen_bus", bus}, {"vset", a.vset}, {"issued_t", a.start}, {"reason", "attack: forged command"}};
       cmdsForged++;
       SendCommand (cmd);
     }
@@ -563,6 +593,37 @@ Percentile (std::vector<double> v, double q)
     return 0;
   std::sort (v.begin (), v.end ());
   return v[std::min (v.size () - 1, size_t (q * (v.size () - 1) + 0.5))];
+}
+
+Attack
+ParseAttack (const json &atk)
+{
+  Attack a;
+  a.type = atk.value ("type", "none");
+  a.start = atk.value ("start", 0.0);
+  a.end = atk.value ("end", 0.0);
+  a.delayMs = atk.value ("delay_ms", 0.0);
+  a.recordS = atk.value ("record_s", std::min (a.start, a.end - a.start));
+  a.rampS = atk.value ("ramp_s", 0.0);
+  a.vset = atk.value ("vset", 1.12);
+  for (auto &b : atk.value ("gen_targets", json::array ()))
+    a.genBuses.insert (b.get<uint32_t> ());
+  for (auto &b : atk.value ("targets", json::array ()))
+    a.buses.insert (b.get<uint32_t> ());
+  json deltas = atk.value ("deltas", json::object ());
+  for (auto &[bus, list] : deltas.items ())
+    for (auto &d : list)
+      {
+        a.deltas[std::stoul (bus)].push_back ({d["ch"].get<uint32_t> (), cplx (d["dre"], d["dim"])});
+        a.coef[std::stoul (bus)].push_back ({d["ch"].get<uint32_t> (), cplx (d.value ("hre", 0.0), d.value ("him", 0.0))});
+      }
+  if (atk.contains ("ref") && atk["ref"].is_object ())
+    {
+      a.refBus = atk["ref"]["bus"].get<int64_t> ();
+      a.refCh = atk["ref"]["ch"].get<uint32_t> ();
+      a.vFake = atk.value ("v_fake", 1.0);
+    }
+  return a;
 }
 
 int
@@ -584,31 +645,12 @@ Run (const std::string &cfgPath)
   RngSeedManager::SetSeed (1);
   RngSeedManager::SetRun (cfg.value ("seed", 1));
 
-  json atk = cfg.value ("attack", json::object ());
-  atkType = atk.value ("type", "none");
-  atkStart = atk.value ("start", 0.0);
-  atkEnd = atk.value ("end", 0.0);
-  atkDelayMs = atk.value ("delay_ms", 0.0);
-  atkRecordS = atk.value ("record_s", std::min (atkStart, atkEnd - atkStart));
-  atkRampS = atk.value ("ramp_s", 0.0);
-  atkVset = atk.value ("vset", 1.12);
-  for (auto &b : atk.value ("gen_targets", json::array ()))
-    atkGenBuses.insert (b.get<uint32_t> ());
-  for (auto &b : atk.value ("targets", json::array ()))
-    atkBuses.insert (b.get<uint32_t> ());
-  json deltas = atk.value ("deltas", json::object ());
-  for (auto &[bus, list] : deltas.items ())
-    for (auto &d : list)
-      {
-        atkDeltas[std::stoul (bus)].push_back ({d["ch"].get<uint32_t> (), cplx (d["dre"], d["dim"])});
-        atkCoef[std::stoul (bus)].push_back ({d["ch"].get<uint32_t> (), cplx (d.value ("hre", 0.0), d.value ("him", 0.0))});
-      }
-  if (atk.contains ("ref") && atk["ref"].is_object ())
-    {
-      atkRefBus = atk["ref"]["bus"].get<int64_t> ();
-      atkRefCh = atk["ref"]["ch"].get<uint32_t> ();
-      atkVFake = atk.value ("v_fake", 1.0);
-    }
+  attacks.push_back (ParseAttack (cfg.value ("attack", json::object ())));
+  for (auto &a : cfg.value ("more_attacks", json::array ()))
+    attacks.push_back (ParseAttack (a));
+  std::string attackNames;
+  for (auto &a : attacks)
+    attackNames += (attackNames.empty () ? "" : " + ") + a.type;
 
   // topology: star of PMU and generator nodes around the control-center node
   NodeContainer cc;
@@ -687,8 +729,9 @@ Run (const std::string &cfgPath)
   ccCmdSock = Socket::CreateSocket (cc.Get (0), UdpSocketFactory::GetTypeId ());
   ccCmdSock->Bind ();
   Ipv4GlobalRoutingHelper::PopulateRoutingTables ();
-  if (atkType == "cmd-inject" || atkType == "coordinated")
-    Simulator::Schedule (Seconds (atkStart), &ForgeCommands);
+  for (size_t n = 0; n < attacks.size (); ++n)
+    if (attacks[n].type == "cmd-inject" || attacks[n].type == "coordinated")
+      Simulator::Schedule (Seconds (attacks[n].start), &ForgeCommands, n);
 
   // HELICS federation: grid measurements in, aligned PDC sets out; commands both ways
   helics::FederateInfo fi;
@@ -709,7 +752,7 @@ Run (const std::string &cfgPath)
   const uint64_t statusEvery = std::max<uint64_t> (1, uint64_t (std::llround (rate / 2)));
   fed->enterExecutingMode ();
   std::cout << "[NS3] " << pmus.size () << " PMUs -> PDC at " << rate << " frames/s, loss " << loss
-            << ", attack " << atkType << std::endl;
+            << ", attack " << attackNames << std::endl;
 
   // HELICS can report an input as updated again without a new publication, so the
   // last payload handled is remembered and repeats are ignored
@@ -791,14 +834,17 @@ Run (const std::string &cfgPath)
               pm.push_back ({pmus[i].bus, pmus[i].delayMs, st.sent, st.delivered, st.late, st.dropped,
                              st.attacked, std::round (st.lastLatMs * 100) / 100});
             }
-          bool atkOn = atkType != "none" && k / rate >= atkStart && k / rate < atkEnd;
+          std::string activeNames;
+          for (auto &a : attacks)
+            if (a.active (k / rate))
+              activeNames += (activeNames.empty () ? "" : " + ") + a.type;
           pubStatus.publish (json ({{"t", k / rate},
                                     {"pmus", pm},
                                     {"pdc", {{"sets", setsReleased}, {"complete", setsComplete},
                                              {"release_ms", setsReleased ? 1000 * releaseLatSum / setsReleased : 0},
                                              {"waiting", bufs.size () - setsReleased}, {"wait_ms", pdcWaitS * 1000}}},
                                     {"commands", {{"sent", cmdSent}, {"delivered", cmdDelivered}}},
-                                    {"attack", {{"type", atkType}, {"active", atkOn}}},
+                                    {"attack", {{"type", activeNames.empty () ? attackNames : activeNames}, {"active", !activeNames.empty ()}}},
                                     {"events", Simulator::GetEventCount ()}})
                                  .dump ());
         }
