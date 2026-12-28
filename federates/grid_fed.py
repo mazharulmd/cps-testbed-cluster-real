@@ -84,6 +84,7 @@ def main(cfg_path):
     pub_gen = h.helicsFederateRegisterGlobalPublication(fed, "grid/generators", h.HELICS_DATA_TYPE_STRING, "")
     sub = h.helicsFederateRegisterSubscription(fed, "ns3/cmd_delivered", "")
     h.helicsFederateEnterExecutingMode(fed)
+    clock0 = None
     print(f"[GRID] {len(topo['buses'])}-bus system, {len(cfg['pmu_buses'])} PMUs, solver={cfg['solver']}", flush=True)
 
     truth = open(os.path.join(out, "grid_truth.csv"), "w", newline="")
@@ -117,6 +118,9 @@ def main(cfg_path):
         t = round(k * dt, 9)
         if t > T + 1e-9:
             break
+        if cfg.get("realtime"):         # the other federates wait for this one
+            clock0 = clock0 or time.monotonic()
+            time.sleep(max(0.0, clock0 + t - time.monotonic()))
         h.helicsFederateRequestTime(fed, t)
         applied_now, acks = [], []
         commands = []

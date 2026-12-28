@@ -47,6 +47,7 @@ RUNS = {
     "flood": f"{QUIET} --network shared --attack dos-flood",
     "mitm": f"{QUIET} --network shared --attack mitm --target 49 --fake 1.0",
     "status": f"{QUIET} --attack status-fake",
+    "realtime": f"{DYN} --control off --realtime",
 }
 
 
@@ -178,3 +179,10 @@ def test_mitm_changes_what_the_control_center_sees(runs):
     assert s["network"]["frames_rewritten"] > 0
     assert s["attack"]["target_seen_v_mean"] == pytest.approx(1.0, abs=0.003)
     assert s["attack"]["target_true_v_mean"] > 1.02
+
+
+def test_realtime_changes_the_speed_and_nothing_else(runs):
+    (slow, s), (fast, _) = runs("realtime"), runs("steady")
+    assert s["wall_time_s"] >= 6
+    for name in ("frames.csv", "cc_estimates.csv"):
+        assert (slow / name).read_bytes() == (fast / name).read_bytes(), name

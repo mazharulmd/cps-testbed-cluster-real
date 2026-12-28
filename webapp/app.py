@@ -117,6 +117,7 @@ class RunRequest(BaseModel):
     ack_timeout_s: Optional[float] = Field(None, gt=0, allow_inf_nan=False)
 
     qlim: bool = True
+    realtime: bool = False      # run at the speed of the clock
 
     @model_validator(mode="after")
     def _attack(self):
@@ -149,6 +150,9 @@ class RunRequest(BaseModel):
             if k == "qlim":
                 if not v:
                     a.append("--no-qlim")
+                continue
+            if k == "realtime":
+                a += ["--realtime"] if v else []
                 continue
             if k == "also_event":
                 for text in v:

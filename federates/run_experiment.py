@@ -109,6 +109,8 @@ def parse_args(argv=None):
                         "(generators, exciters, governors) advanced every PMU frame")
     a.add_argument("--grid-step", type=float, default=None,
                    help="grid federate step (s); default 0.5 (qss) or one PMU frame (dynamic)")
+    a.add_argument("--realtime", action="store_true",
+                   help="run at the speed of the clock (as fast as possible otherwise)")
     a.add_argument("--dyn-step", type=float, default=0.005, help="largest integration step of the dynamic simulation (s)")
     a.add_argument("--rate", type=float, default=30.0, help="PMU reporting rate (frames/s)")
     a.add_argument("--noise-mag", type=float, default=0.001,
@@ -472,7 +474,7 @@ def build_configs(args, run_dir, cl, port):
     ns3["telemetry_s"] = args.telemetry_s
     run = {"outdir": run_dir, "topology": topo_path, "grid_dir": case_dir(args), "case": args.case,
            "duration": args.duration, "mode": args.mode, "dyn_step": args.dyn_step, "grid_step": grid_step,
-           "seed": args.seed, "rate": args.rate, "solver": args.solver, "pmu_buses": pmu_buses,
+           "seed": args.seed, "rate": args.rate, "realtime": args.realtime, "solver": args.solver, "pmu_buses": pmu_buses,
            "load": {"amplitude": 0.02, "period": 20.0, "walk": 0.002}, "event": event,
            "se_sigma": se_sigma, "bdd_alpha": 0.01, "bdd": args.bdd == "on",
            "control": {"enabled": args.control == "on", "vmin": args.vmin, "vmax": args.vmax, "step": 0.01,

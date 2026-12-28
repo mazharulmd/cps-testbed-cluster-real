@@ -146,6 +146,7 @@ class Scenario(Strict):
     more_attacks: List[Attack] = Field([], max_length=20)
     control: Control = Control()
     qlim: bool = True
+    realtime: bool = False                                   # run at the speed of the clock
 
     @model_validator(mode="after")
     def _shared(self):
@@ -199,7 +200,7 @@ class Scenario(Strict):
             "also_event": [e.option() for e in self.more_events if e.type != "none"],
             "also_attack": [a.model_dump(exclude_none=True) for a in self.more_attacks if a.type != "none"],
             "noise_mag": self.pmu.noise_mag, "noise_ang": self.pmu.noise_ang,
-            "se_sigma": self.control.se_sigma, "qlim": self.qlim,
+            "se_sigma": self.control.se_sigma, "qlim": self.qlim, "realtime": self.realtime,
             "telemetry_s": self.control.telemetry_s, "ack_timeout_s": self.control.ack_timeout_s,
         }
 

@@ -9,7 +9,7 @@ const EVENTS = {
   line_trip: ['Line trip', 'line', [], 'dynamic'], gen_trip: ['Generator trip', 'gen', [], 'dynamic']
 }
 const BASE = () => ({
-  name: 'my-experiment', grid: 'ieee118', mode: 'qss', duration: 10, seed: 1, qlim: true, pmu: { placement: 'minimum' },
+  name: 'my-experiment', grid: 'ieee118', mode: 'qss', duration: 10, seed: 1, qlim: true, realtime: false, pmu: { placement: 'minimum' },
   network: { topology: 'private', latency_ms: 10, loss: 0, pdc_wait_ms: 20, regions: 4, backbone_mbps: 20 }, control: { bdd: true, voltage_control: true }
 })
 const VARY = [['', 'nothing, only the random seed'], ['network.loss', 'packet loss (0-0.9)'], ['network.latency_ms', 'link latency (ms)'], ['network.pdc_wait_ms', 'waiting time of the concentrator (ms)'],
@@ -88,7 +88,7 @@ export function mount (root) {
         label('Simulation', select(f, 'mode', [['qss', 'Power flow every 0.5 s (quasi-steady state)'], ['dynamic', 'Dynamic: generators, frequency, faults']], draw)),
         label('Duration (s)', number(f, 'duration', 1, 10)), h('details', { class: 'cps-det' }, h('summary', null, 'More'), label('Random seed', number(f, 'seed', 1, 1)),
           label(`GridPACK MPI ranks (1–${slots})`, h('input', { type: 'number', min: 1, max: slots, value: ranks ?? '', placeholder: String(cluster.default_np || 1), oninput: (e) => { ranks = e.target.value === '' ? null : Number(e.target.value) } }), 'Small grids are fastest on 1 rank.'),
-          check(f, 'qlim', 'generator reactive limits'))),
+          check(f, 'qlim', 'generator reactive limits'), check(f, 'realtime', 'run at the speed of the clock'))),
       h('fieldset', null, h('legend', null, 'Network'), label('Layout', select(f.network, 'topology', [['private', 'Private link for every PMU'], ['shared', 'Shared: regional routers, one backbone']], draw)),
         label('Link latency (ms)', number(f.network, 'latency_ms', 1, 10)), label('Packet loss (%)', number(loss, 'pct', 0.5, 0, () => { f.network.loss = Math.min(0.9, Math.max(0, (loss.pct || 0) / 100)) })),
         sh ? label('Backbone rate (Mbit/s)', number(f.network, 'backbone_mbps', 5, 20)) : null, sh ? label('Regions', number(f.network, 'regions', 1, 4)) : null,
