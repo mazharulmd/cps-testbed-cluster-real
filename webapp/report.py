@@ -68,6 +68,9 @@ def page(run_id, meta, summary, items, series, labels, origin):
     if at["type"] != "none":
         result += [("Attack", at["type"]), ("Frames with an alarm during the attack", f"{num(at['detection_rate_pct'])}%"),
                    ("Time to detect", "not detected" if at["time_to_detect_s"] is None else f"{num(at['time_to_detect_s'])} s")]
+    if summary.get("checks") and at["type"] != "none":
+        found = [c["time_to_detect_s"] for c in summary["checks"].values() if c["time_to_detect_s"] is not None]
+        result.append(("Found by the checks over time", f"{num(min(found))} s" if found else "not detected"))
     if summary.get("dynamics"):
         d = summary["dynamics"]
         result += [("Lowest / highest frequency", f"{num(d['f_min_hz'])} / {num(d['f_max_hz'])} Hz"),

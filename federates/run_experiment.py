@@ -19,7 +19,7 @@ from cpslib.pmu import PmuLayout
 from cpslib.attack import plan_fdi
 from cpslib.estimation import sigma_from_polar_noise
 from cpslib.control import nearest_generators, default_ack_timeout, command_summary
-from cpslib import cluster, provenance, wan
+from cpslib import cluster, detectors, provenance, wan
 from cpslib.gridpack import PF_SERVER, DSF_SERVER
 
 CASES_DIR = os.environ.get("CPS_CASES", os.path.join(HERE, "..", "cases"))
@@ -444,7 +444,7 @@ def build_configs(args, run_dir, cl, port):
     ns3["telemetry_s"] = args.telemetry_s
     run = {"outdir": run_dir, "topology": topo_path, "grid_dir": case_dir(args), "case": args.case,
            "duration": args.duration, "mode": args.mode, "dyn_step": args.dyn_step, "grid_step": grid_step,
-           "seed": args.seed, "solver": args.solver, "pmu_buses": pmu_buses,
+           "seed": args.seed, "rate": args.rate, "solver": args.solver, "pmu_buses": pmu_buses,
            "load": {"amplitude": 0.02, "period": 20.0, "walk": 0.002}, "event": event,
            "se_sigma": se_sigma, "bdd_alpha": 0.01, "bdd": args.bdd == "on",
            "control": {"enabled": args.control == "on", "vmin": args.vmin, "vmax": args.vmax, "step": 0.01,
@@ -663,6 +663,9 @@ def analyze(run_dir, meta, codes, wall):
             s["attacks"].append(dict(a, detection_rate_pct=round(
                 100 * float(np.mean([int(r["first_alarm"]) for r in inside])), 1) if inside else 0,
                 time_to_detect_s=round(first - a["window_s"][0], 3) if first is not None else None))
+    path = os.path.join(run_dir, "cc_checks.csv")
+    if os.path.exists(path):
+        s["checks"] = detectors.summarize(read_csv(path), [a["window_s"] for a in meta.get("attacks", [])])
     s["control_center"]["se_sigma"] = (meta.get("control_center") or {}).get("se_sigma")
     for name in ("telemetry_s", "ack_timeout_s"):
         s["control_center"][name] = (meta.get("control_center") or {}).get(name)

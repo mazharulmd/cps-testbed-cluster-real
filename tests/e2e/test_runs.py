@@ -25,6 +25,7 @@ BASE_PORT = int(os.environ.get("CPS_E2E_PORT", "36000"))
 AVR = "--case 118 --duration 8 --event avr:49:1.12:2 --no-qlim"
 FDI = "--target 49 --fake 1.02 --attack-start 2 --attack-end 6"
 DYN = "--case 39 --mode dynamic --duration 6"
+QUIET = "--case 118 --duration 6 --no-qlim --attack-start 3 --attack-end 5"
 RUNS = {
     "no-control": f"{AVR} --control off",
     "control": AVR,
@@ -38,6 +39,13 @@ RUNS = {
     "line": f"{DYN} --event line:16:17:3 --placement 2",
     "fault": f"{DYN} --event fault:16:0.1:3",
     "generator": f"{DYN} --event gen:32:3",
+    "replay": f"{QUIET} --attack replay --placement 2",
+    "gps": f"{QUIET} --attack gps-spoof --target 49 --placement 2",
+    "load": f"{QUIET} --attack load-alter --load-pct 40",
+    "shared": f"{QUIET} --network shared",
+    "flood": f"{QUIET} --network shared --attack dos-flood",
+    "mitm": f"{QUIET} --network shared --attack mitm --target 49 --fake 1.0",
+    "status": f"{QUIET} --attack status-fake",
 }
 
 
@@ -130,3 +138,42 @@ def test_run_records_what_produced_it(runs):
     origin = json.loads((folder / "provenance.json").read_text())
     assert all(origin["programs_sha256"].values()) and origin["inputs_sha256"]["topology.json"]
     assert origin["testbed"] == s["testbed"] and "--no-qlim" in origin["options"]
+
+
+# ---- checks over time (cpslib/detectors.py)
+@pytest.mark.parametrize("name, check", [("fdi-stealthy", "power"), ("mitm", "power"), ("load", "power"), ("replay", "repeated"),
+                                         ("status", "breaker")])
+def test_attacks_the_chi_square_test_misses(runs, name, check):
+    _, s = runs(name)
+    assert s["attack"]["detection_rate_pct"] < 10
+    assert s["checks"][check]["time_to_detect_s"] <= 0.7
+
+
+@pytest.mark.parametrize("name", ["no-control", "control", "loss", "steady", "line", "fault", "generator", "shared"])
+def test_checks_are_quiet_without_an_attack(runs, name):
+    _, s = runs(name)
+    assert all(c["other_alarms_pct"] == 0 for c in s["checks"].values()), s["checks"]
+
+
+def test_gps_spoofing(runs):
+    _, s = runs("gps")
+    assert s["attack"]["time_to_detect_s"] <= 0.2 and s["attack"]["compromised_pmus"] == [49]
+
+
+# ---- shared network
+def test_shared_network_delivers_everything_in_normal_operation(runs):
+    _, s = runs("shared")
+    assert s["network"]["delivery_ratio"] == 1 and s["network"]["latency_ms"]["max"] < 25
+
+
+def test_flood_blinds_the_control_center(runs):
+    _, s = runs("flood")
+    assert s["network"]["backbone_dropped"] > 1000
+    assert s["network"]["delivery_ratio"] < 0.9 and s["control_center"]["observable_pct"] < 80
+
+
+def test_mitm_changes_what_the_control_center_sees(runs):
+    _, s = runs("mitm")
+    assert s["network"]["frames_rewritten"] > 0
+    assert s["attack"]["target_seen_v_mean"] == pytest.approx(1.0, abs=0.003)
+    assert s["attack"]["target_true_v_mean"] > 1.02

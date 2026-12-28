@@ -1,6 +1,8 @@
 """Attacks and events of a run, for the results, the live view and the dashboard.
 
 Runs made before several attacks were possible have no "attacks" in meta.json."""
+from .detectors import NAMES
+
 
 
 def attacks(meta):
@@ -40,12 +42,12 @@ def event_label(args):
     return " + ".join(e for e in [args.get("event")] + args.get("also_event", []) if e not in (None, "", "none")) or "none"
 
 
-def build(meta, applied, cc, truth, commands=()):
+def build(meta, applied, cc, truth, commands=(), checks=()):
     """What happened in a run, in order: [{t, end, kind, text}], kind one of event, attack, violation,
     alarm, removed, command, recovery, unacknowledged.
 
     applied, cc, truth and commands are the rows of commands_applied.csv, cc_log.csv,
-    grid_truth.csv and cc_commands.csv."""
+    grid_truth.csv, cc_commands.csv and cc_checks.csv."""
     a, out = meta["args"], []
 
     def add(t, kind, text, end=None):
@@ -69,6 +71,11 @@ def build(meta, applied, cc, truth, commands=()):
         if first:
             add(first["t"], "alarm", f"first bad data alarm {float(first['t']) - x['window_s'][0]:.3f} s into {x['type']}"
                 + (f"; PMU {first['removed_pmus'].replace(' ', ', ')} removed" if first["removed_pmus"] else ""))
+        for name in NAMES:          # the checks over time (detectors.py)
+            hit = next((r for r in checks if x["window_s"][0] <= float(r["t"]) < x["window_s"][1] and float(r[name]) > 1), None)
+            if hit:
+                add(hit["t"], "alarm", f"check '{NAMES[name].lower()}' {float(hit['t']) - x['window_s'][0]:.3f} s into {x['type']}"
+                    + (f", at bus {hit[name + '_bus']}" if hit[name + "_bus"] else ""))
     # intervals in which a true bus voltage was outside the limits
     start = None
     for r in truth:

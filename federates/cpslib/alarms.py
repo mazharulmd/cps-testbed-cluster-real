@@ -5,6 +5,8 @@ raised when its condition appears and clears after the condition has been gone f
 a single quiet frame does not split it."""
 import json, os, re
 
+from .detectors import MEANING, from_row
+
 HOLD = 0.35
 SEVERITY = ("critical", "high", "medium", "low")
 CRITICAL_MARGIN = 0.03          # pu beyond the limit
@@ -44,6 +46,9 @@ def from_sets(sets, vmin, vmax):
         if s.get("alarm"):
             pmus = ", ".join(map(str, s.get("removed") or []))
             see("bad_data", t, "high", "Bad data in the PMU measurements" + (f"; PMU {pmus} removed" if pmus else ""))
+        for check, (score, bus) in (s.get("checks") or {}).items():
+            if score > 1:
+                see(check, t, "high", MEANING[check] + (f" (first at bus {bus})" if bus else ""))
         if s.get("complete", 1) < 1:
             see("missing", t, "medium" if s["complete"] < 0.8 else "low", "PMU frames missing or late")
     done += [dict(a, end=None) for a in active.values()]
@@ -52,9 +57,10 @@ def from_sets(sets, vmin, vmax):
     return sorted(done, key=lambda a: (a["t"], SEVERITY.index(a["severity"])))
 
 
-def sets_from_log(rows):
-    """Rows of cc_log.csv -> the sets that from_sets needs."""
-    return [{"t": float(r["t"]), "alarm": int(r["first_alarm"]), "removed": r["removed_pmus"].split(),
+def sets_from_log(rows, checks=()):
+    """Rows of cc_log.csv and cc_checks.csv -> the sets that from_sets needs."""
+    found = {r["t"]: from_row(r) for r in checks}
+    return [{"checks": found.get(r["t"]), "t": float(r["t"]), "alarm": int(r["first_alarm"]), "removed": r["removed_pmus"].split(),
              "obs": int(r["observable"]), "complete": int(r["pmus_received"]) / max(int(r["pmus_expected"]), 1),
              "max_v": float(r["max_v_est"]), "max_bus": int(r["max_v_bus"]),
              "min_v": float(r["min_v_est"]), "min_bus": int(r["min_v_bus"])} for r in rows]

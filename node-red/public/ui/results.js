@@ -13,7 +13,11 @@ export function runCharts (s, sync, events, xrange) {
   c.push(chart({ ...base, title: `Voltage at bus ${s.bus}`, unit: 'pu', limits, series: [{ name: 'true (GridPACK)', color: COLOR.true, wide: true, points: s.truth }, { name: 'seen by the control center', color: COLOR.est, points: s.estimate }] }))
   c.push(chart({ ...base, title: 'Highest bus voltage', unit: 'pu', limits, series: [{ name: 'true (GridPACK)', color: COLOR.true, wide: true, points: s.truth_max }, { name: 'seen by the control center', color: COLOR.est, points: s.est_max }] }))
   c.push(chart({ ...base, title: 'Bad data test (chi-square)', unit: 'J', digits: 1, series: [{ name: 'J', color: COLOR.violet, points: s.chi2.map((p) => [p[0], p[1]]) }, { name: 'alarm threshold', color: COLOR.limit, dash: true, points: s.chi2.map((p) => [p[0], p[2]]) }] }))
-  if (s.detectors && s.detectors.length) for (const d of s.detectors) c.push(chart({ ...base, title: d.title, unit: 'score / threshold', digits: 2, limits: [{ y: 1, label: 'alarm' }], series: [{ name: d.name, color: COLOR.c3, points: d.points }] }))
+  if (s.checks && s.checks.length) {
+    const colors = [COLOR.true, COLOR.est, COLOR.c3]
+    // the size of an alarm hardly matters, so the axis ends at 5 times the threshold
+    c.push(chart({ ...base, title: 'Checks over time', unit: 'score, alarm above 1', digits: 2, ymin: 0, limits: [{ y: 1, label: 'alarm' }], series: s.checks.map((d, i) => ({ name: d.title, color: colors[i], points: d.points.map((p) => [p[0], Math.min(p[1], 5)]) })) }))
+  }
   if (s.freq && s.freq.length) {
     c.push(chart({ ...base, title: 'Frequency', unit: 'Hz', digits: 3, limits: [{ y: s.f_nominal || 60 }], series: [{ name: 'centre of inertia', color: COLOR.true, points: s.freq.map((p) => [p[0], p[1]]) }, { name: 'lowest generator', color: COLOR.est, dash: true, points: s.freq.map((p) => [p[0], p[2]]) }, { name: 'highest generator', color: COLOR.c3, dash: true, points: s.freq.map((p) => [p[0], p[3]]) }] }))
     c.push(chart({ ...base, title: 'Rotor angle spread', unit: 'degrees', digits: 1, series: [{ name: 'spread', color: COLOR.true, points: s.angle_spread }] }))
@@ -40,10 +44,14 @@ function summary (r) {
   const attacks = s.attacks || (s.attack.type !== 'none' ? [s.attack] : [])
   for (const x of attacks) {
     const label = attacks.length > 1 ? `${x.type}, ${num(x.window_s[0])}–${num(x.window_s[1])} s: ` : ''
-    k.push(kpi(label + 'time to detect', x.time_to_detect_s === null ? 'not detected' : num(x.time_to_detect_s, 3) + ' s', x.time_to_detect_s === null ? 'bad' : 'good'))
+    k.push(kpi(label + 'time to detect (chi-square)', x.time_to_detect_s === null ? 'not detected' : num(x.time_to_detect_s, 3) + ' s', x.time_to_detect_s === null ? 'bad' : 'good'))
     k.push(kpi(label + 'frames with an alarm', pct(x.detection_rate_pct), x.detection_rate_pct > 0 ? 'good' : 'bad'))
   }
   if (attacks.length === 1 && s.attack.target_true_v_mean !== null) k.push(kpi('Target voltage true / seen', num(s.attack.target_true_v_mean, 3) + ' / ' + num(s.attack.target_seen_v_mean, 3)))
+  if (s.checks && attacks.length) {
+    const hits = Object.values(s.checks).filter((x) => x.time_to_detect_s !== null).map((x) => x.time_to_detect_s)
+    k.push(kpi('found by the checks over time', hits.length ? num(Math.min(...hits), 3) + ' s' : 'not detected', hits.length ? 'good' : 'bad', 'power at the buses, repeated frames, breaker status'))
+  }
   k.push(kpi('False alarms', pct(cc.false_alarm_rate_pct), cc.false_alarm_rate_pct <= 2 ? 'good' : 'warn'))
   k.push(kpi('Frames delivered', pct(100 * net.delivery_ratio), net.delivery_ratio > 0.98 ? 'good' : net.delivery_ratio > 0.9 ? 'warn' : 'bad'))
   k.push(kpi('Complete PMU sets', pct(cc.complete_sets_pct), cc.complete_sets_pct > 95 ? 'good' : cc.complete_sets_pct > 70 ? 'warn' : 'bad'))
@@ -191,7 +199,7 @@ export function mount (root) {
           chart({ sync, title: 'Highest true bus voltage', unit: 'pu', limits, series: lines((s) => s.truth_max) }), chart({ sync, title: 'Bad data test relative to its threshold', unit: 'J / threshold', digits: 2, limits: [{ y: 1, label: 'alarm' }], series: lines((s) => s.chi2.map((p) => [p[0], p[1] / p[2]])) }),
           S.some((s) => s && s.freq) ? chart({ sync, title: 'Frequency (centre of inertia)', unit: 'Hz', digits: 3, series: lines((s) => (s.freq || []).map((p) => [p[0], p[1]])) }) : '')
       }
-      const val = { 'Outside the voltage limits (s)': (r) => r.summary.grid.true_violation_time_s, 'Commands applied': (r) => r.summary.grid.commands_applied, 'Time to detect (s)': (r) => r.summary.attack.type === 'none' ? 'no attack' : r.summary.attack.time_to_detect_s ?? 'not detected', 'Frames with an alarm (%)': (r) => r.summary.attack.detection_rate_pct ?? '–', 'False alarms (%)': (r) => r.summary.control_center.false_alarm_rate_pct, 'Complete PMU sets (%)': (r) => r.summary.control_center.complete_sets_pct, 'Fully observable (%)': (r) => r.summary.control_center.observable_pct, 'Mean estimation error (pu)': (r) => r.summary.control_center.se_mean_abs_err_pu, 'Latency p95 (ms)': (r) => num(r.summary.network.latency_ms.p95, 1), 'Lowest frequency (Hz)': (r) => (r.summary.dynamics || {}).f_min_hz ?? '–' }
+      const val = { 'Outside the voltage limits (s)': (r) => r.summary.grid.true_violation_time_s, 'Commands applied': (r) => r.summary.grid.commands_applied, 'Time to detect (s)': (r) => r.summary.attack.type === 'none' ? 'no attack' : r.summary.attack.time_to_detect_s ?? 'not detected', 'Found by the checks over time (s)': (r) => { const v = Object.values(r.summary.checks || {}).map((c) => c.time_to_detect_s).filter((t) => t !== null); return r.summary.attack.type === 'none' ? 'no attack' : v.length ? Math.min(...v) : 'not detected' }, 'Frames with an alarm (%)': (r) => r.summary.attack.detection_rate_pct ?? '–', 'False alarms (%)': (r) => r.summary.control_center.false_alarm_rate_pct, 'Complete PMU sets (%)': (r) => r.summary.control_center.complete_sets_pct, 'Fully observable (%)': (r) => r.summary.control_center.observable_pct, 'Mean estimation error (pu)': (r) => r.summary.control_center.se_mean_abs_err_pu, 'Latency p95 (ms)': (r) => num(r.summary.network.latency_ms.p95, 1), 'Lowest frequency (Hz)': (r) => (r.summary.dynamics || {}).f_min_hz ?? '–' }
       const skip = new Set(['name', 'out', 'helics_port', 'hostfile', 'attack_plan']); const keys = [...new Set(R.flatMap((r) => Object.keys(r.meta.args)))].filter((k) => !skip.has(k))
       const text = (v) => v === null || v === undefined ? '–' : typeof v === 'object' ? JSON.stringify(v) : String(v)
       const differ = keys.filter((k) => new Set(R.map((r) => text(r.meta.args[k]))).size > 1)

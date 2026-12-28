@@ -31,7 +31,7 @@ os.makedirs(RESULTS, exist_ok=True)
 sys.path.insert(0, FED)
 from cpslib.network import Network  # noqa: E402
 from cpslib.placement import optimal_placement  # noqa: E402
-from cpslib import alarms, cluster, grids, layout, timeline  # noqa: E402
+from cpslib import alarms, cluster, detectors, grids, layout, timeline  # noqa: E402
 from cpslib import profile as voltage_profile  # noqa: E402
 
 # install/configure.py writes the cluster layout; the dashboard's cluster settings go through it
@@ -301,6 +301,12 @@ def run_dir(run_id, need="summary.json"):
     if not os.path.exists(os.path.join(d, need)):       # a running experiment has a meta.json but no summary yet
         raise HTTPException(404, "run not found")
     return d
+
+
+def peaks(rows, name, limit=600):
+    """Like thin, but keeps the largest value of every stretch so that short alarms stay visible."""
+    step = max(1, len(rows) // limit)
+    return [max(range(i, min(i + step, len(rows))), key=lambda k: float(rows[k][name])) for i in range(0, len(rows), step)]
 
 
 def thin(n, limit=600):
@@ -738,6 +744,9 @@ def series(run_id: str, bus: Optional[int] = None, _=Depends(auth)):
     idx = thin(len(cc))
     out["chi2"] = [[float(cc[i]["t"]), float(cc[i]["first_J"]) if "first_J" in cc[i] else float(cc[i]["J"]),
                     float(cc[i].get("first_threshold") or cc[i]["threshold"]), int(cc[i]["first_alarm"])] for i in idx]
+    checks = read_csv(os.path.join(run_dir(run_id), "cc_checks.csv"))
+    out["checks"] = [{"id": n, "title": title, "points": [[float(checks[i]["t"]), float(checks[i][n])] for i in peaks(checks, n)]}
+                     for n, title in detectors.NAMES.items()] if checks else []
     out["est_max"] = [[float(cc[i]["t"]), float(cc[i]["max_v_est"])] for i in idx]
     out["completeness"] = [[float(cc[i]["t"]), int(cc[i]["pmus_received"]) / max(int(cc[i]["pmus_expected"]), 1)] for i in idx]
     lat = [float(f["latency_ms"]) for f in frames if f["status"] == "delivered"]
@@ -785,9 +794,9 @@ def run_timeline(run_id: str, _=Depends(auth)):
     """Events, attacks, first alarms, commands and recovery in order (see cpslib/timeline.py)."""
     d = run_dir(run_id)
     meta = json.load(open(os.path.join(d, "meta.json")))
-    rows = {n: read_csv(os.path.join(d, n + ".csv")) for n in ("commands_applied", "cc_log", "grid_truth", "cc_commands")}
+    rows = {n: read_csv(os.path.join(d, n + ".csv")) for n in ("commands_applied", "cc_log", "grid_truth", "cc_commands", "cc_checks")}
     return {"duration": meta["args"]["duration"],
-            "items": timeline.build(meta, rows["commands_applied"], rows["cc_log"], rows["grid_truth"], rows["cc_commands"])}
+            "items": timeline.build(meta, rows["commands_applied"], rows["cc_log"], rows["grid_truth"], rows["cc_commands"], rows["cc_checks"])}
 
 
 @app.get("/api/runs/{run_id}/alarms")
@@ -800,7 +809,7 @@ def run_alarms(run_id: str, _=Depends(auth)):
         live = {}
     if os.path.exists(os.path.join(d, "summary.json")):
         a = json.load(open(os.path.join(d, "meta.json")))["args"]
-        items = alarms.from_sets(alarms.sets_from_log(read_csv(os.path.join(d, "cc_log.csv"))), a["vmin"], a["vmax"])
+        items = alarms.from_sets(alarms.sets_from_log(read_csv(os.path.join(d, "cc_log.csv")), read_csv(os.path.join(d, "cc_checks.csv"))), a["vmin"], a["vmax"])
         items += alarms.unacknowledged_commands(read_csv(os.path.join(d, "cc_commands.csv")))
         running = False
     else:

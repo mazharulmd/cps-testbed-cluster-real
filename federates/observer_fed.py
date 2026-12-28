@@ -14,7 +14,7 @@ import json, os, sys, time
 import helics as h
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from cpslib import alarms, timeline
+from cpslib import alarms, detectors, timeline
 from cpslib.inside import Inside
 
 
@@ -105,6 +105,8 @@ def main(cfg_path):
             "freq": freq[::gstep], "angle_spread": spread[::gstep], "gens": gens_last,
             "est_max": [[s["t"], s["max_v"]] for s in sets[::step]],
             "chi2": [[s["t"], s["J"], s["thr"], s["alarm"]] for s in sets[::step]],
+            "checks": [{"id": n, "title": title, "points": [[s["t"], s["checks"][n][0]] for s in sets[::step] if s.get("checks")]}
+                       for n, title in detectors.NAMES.items()],
             "completeness": [[s["t"], s["complete"]] for s in sets[::step]],
             "alarms": sum(s["alarm"] for s in sets), "sets": len(sets),
             "violations_seen": sum(1 for s in sets if s["viol"]),
