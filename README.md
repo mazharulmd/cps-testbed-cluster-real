@@ -154,14 +154,29 @@ API documentation at `/docs`) and from the command line (`sudo -u cps cps-run --
 
 ## Example results (IEEE 118-bus, 10 s, AVR fault at generator 49 → 1.12 pu at t = 4 s)
 
-| Scenario | Violation time | What happened |
+Generator reactive limits are enforced by default. Generator 49 then stops at its limit, every
+bus stays within 0.94–1.08 pu, and all the scenarios below have a violation time of 0 s without
+any command. The table shows the fault with the limits switched off (`--no-qlim`, or
+`qlim: false` in a scenario file), so that the control loop has a violation to correct:
+
+| Scenario (`--no-qlim`) | Violation time | What happened |
 |---|---|---|
 | No control | 6.5 s | Violation persists to the end |
 | Control on | 0.5 s | Control center lowers generator 49 setpoint within one grid step |
-| 5% packet loss | 0.5 s | Only 18% of PDC sets complete, but estimation stays usable |
-| Simple FDI on bus 49 | 0.5 s | Detected in one frame (0.033 s); falsified PMU removed; control still acts |
+| 5% packet loss | 0.5–1.0 s | Only 18–23% of PDC sets complete (5 random seeds); the command waits for the first observable set, at most 0.73 s after the fault |
+| Simple FDI on bus 49 | 6.5 s | Detected in the first falsified frame and PMU 49 removed, but without it the grid is not fully observable, so control holds until the attack ends |
+| Same, redundant placement (`--placement 2`) | 0.5 s | Detected in 0.033 s; falsified PMU removed; the other PMUs still see bus 49 and control acts |
 | Stealthy FDI on bus 49 | 0.5 s | Not detected (2 PMUs compromised), but neighbour bus 48 still reveals the over-voltage |
-| Delay attack (100 ms) on PMUs 45, 49 | 5.5 s | Frames miss the PDC window; bus 49 unobserved; violation missed |
+| Delay attack (100 ms) on PMUs 45, 49 | 6.5 s | Frames miss the PDC window; bus 49 unobserved; violation missed until the attack ends |
+
+Attacks run from t = 4 to 9 s. In the two 6.5 s attack rows the first command, applied at 9.5 s,
+lowers the setpoint only to 1.10 pu, so the violation lasts to the end of the run. To reproduce
+a row:
+
+```bash
+sudo -u cps cps-run --case 118 --duration 10 --event avr:49:1.12:4 --no-qlim \
+    --attack fdi-simple --target 49 --fake 1.02 --attack-start 4 --attack-end 9
+```
 
 With minimum placement some buses are observed through a single *critical measurement*;
 falsifying it is invisible to bad data detection (e.g. IEEE 14 bus 8). Redundant placement

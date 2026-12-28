@@ -120,21 +120,28 @@ SSH tunnel to the head.
 
 On the virtual cluster (head + 2 nodes, all three containers on one 4-core machine):
 
+> **Note:** the IEEE 118 rows with the AVR fault at generator 49, marked †, predate generator
+> reactive limits, which are now enforced by default ([qlim.md](qlim.md)). With the limits this
+> fault causes no voltage violation. Even with `--no-qlim` some results have changed: with
+> minimum PMU placement a simple FDI on bus 49 now makes control hold until the attack ends.
+> Current single-server figures are in the [main README](../README.md); the rows below have not
+> been measured again on the cluster.
+
 | Experiment | Result |
 |---|---|
-| IEEE 118, AVR fault at gen 49 (t = 4 s) + simple FDI on bus 49, GridPACK on 4 ranks (node1 + node2), NS-3 on node1, control center on node2 | Same outcome as the single-server testbed and the user guide example: violation 0.5 s, FDI detected in one frame (0.033 s), PMU 49 removed, command issued at 4.067 s, delivered at 4.107 s, applied at 4.5 s; 9568/9568 frames delivered |
+| † IEEE 118, AVR fault at gen 49 (t = 4 s) + simple FDI on bus 49, GridPACK on 4 ranks (node1 + node2), NS-3 on node1, control center on node2 | Same outcome as the single-server testbed and the user guide example: violation 0.5 s, FDI detected in one frame (0.033 s), PMU 49 removed, command issued at 4.067 s, delivered at 4.107 s, applied at 4.5 s; 9568/9568 frames delivered |
 | ACTIVSg2000 (2000-bus Texas grid, uploaded as MATPOWER `.m`), 512 PMUs, AVR fault at gen 1004 + simple FDI | 76 288 frames delivered; violation corrected within one grid step (0.5 s). The FDI falsifies a current channel of PMU 3133 that is a critical measurement, so it is not detected (minimum placement; see the main README) |
 | Two ACTIVSg2000 experiments queued from one scenario file | Ran at the same time on HELICS ports 23600 and 23700, both completed correctly |
-| IEEE 118, AVR fault + delay attack (100 ms) on the PMUs around bus 49 | Violation 5.5 s, PMUs 45 and 49 delayed, 49.7% complete PDC sets, as in the main README |
-| IEEE 118, AVR fault + 5% packet loss | 18.1% complete PDC sets, violation still corrected in 0.5 s, as in the main README |
+| † IEEE 118, AVR fault + delay attack (100 ms) on the PMUs around bus 49 | Violation 5.5 s, PMUs 45 and 49 delayed, 49.7% complete PDC sets, as in the main README at the time |
+| † IEEE 118, AVR fault + 5% packet loss | 18.1% complete PDC sets, violation still corrected in 0.5 s, as in the main README at the time |
 | IEEE 118, 60% load step at bus 59, GridPACK (4 ranks) and built-in solver | True bus voltages identical to six decimals at every step |
 | Legacy IEEE 14 console script | 13/14 delivered, bus 8 over-voltage detected, as before |
-| Inside page during a 30 s IEEE 118 run (AVR fault at 6 s, FDI on bus 49 at 8-18 s, 1% loss, 2 ranks) | Ranks 0 and 1 on node1 with 58 and 60 buses; Newton mismatch 5.9 → 0.82 → 1.0×10⁻² → 3.9×10⁻⁶ → 5.7×10⁻¹³ (4 iterations); grid, NS-3, control center and observer granted times; log: command for generator 49 issued at 6.067 s, delivered after 40 ms, applied at 6.5 s; attacker starts at 8 s, alarm at 8.033 s (J = 880 > 138) with PMU 49 removed, consistent again at 18 s. Sets with a lost frame are not observable under minimum placement and are shown as not tested |
+| † Inside page during a 30 s IEEE 118 run (AVR fault at 6 s, FDI on bus 49 at 8-18 s, 1% loss, 2 ranks) | Ranks 0 and 1 on node1 with 58 and 60 buses; Newton mismatch 5.9 → 0.82 → 1.0×10⁻² → 3.9×10⁻⁶ → 5.7×10⁻¹³ (4 iterations); grid, NS-3, control center and observer granted times; log: command for generator 49 issued at 6.067 s, delivered after 40 ms, applied at 6.5 s; attacker starts at 8 s, alarm at 8.033 s (J = 880 > 138) with PMU 49 removed, consistent again at 18 s. Sets with a lost frame are not observable under minimum placement and are shown as not tested |
 | Inside page during a dynamic IEEE 39 run (bus 16 fault, 2 ranks) | `dsf_server`: 7 integration steps of 4.76 ms per frame in 6-10 ms; ranks with 19 and 20 buses; the 24 setpoint commands from issue to application |
 | Voltage profile, IEEE 14, simple FDI on bus 8 (3-8 s), minimum placement | The attacker falsifies the current a PMU at bus 7 measures towards bus 8, a critical measurement: J stays at 1.2 (threshold 13.3), and at 4 s the control center sees bus 8 at 1.040 pu while it is at 1.080 pu, the upper limit. The attack goes unseen, as the false data injection did in the single-server testbed |
-| Voltage profile, IEEE 118, simple FDI on bus 49 | PMU 49 delivers 1.080 pu for a true 1.015 pu; it is removed as bad data and the estimate stays within 0.003 pu of the truth at every bus |
+| † Voltage profile, IEEE 118, simple FDI on bus 49 | PMU 49 delivers 1.080 pu for a true 1.015 pu; it is removed as bad data and the estimate stays within 0.003 pu of the truth at every bus |
 | Voltage profile, IEEE 39 dynamic, fault at bus 16 | At 3.067 s the profile shows the fault: bus 16 at 0.00 pu, neighbours 0.13-0.6 pu; PMU values and estimate on the true curve |
-| Live page during a 30 s IEEE 118 run (fault at 8 s, FDI 8-20 s) | Updated every second while running; showed the command issued at 8.067 s, delivered at 8.107 s and applied at 8.5 s as they happened. With the observer the 10 s IEEE 118 run took 12.3 and 13.7 s (12.2 s without) |
+| † Live page during a 30 s IEEE 118 run (fault at 8 s, FDI 8-20 s) | Updated every second while running; showed the command issued at 8.067 s, delivered at 8.107 s and applied at 8.5 s as they happened. With the observer the 10 s IEEE 118 run took 12.3 and 13.7 s (12.2 s without) |
 
 Dynamic simulation (`mode: dynamic`, IEEE 39 with its published GENROU/IEEET1/TGOV1 data, 15 s):
 
