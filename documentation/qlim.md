@@ -40,7 +40,7 @@ Experiments default to enforcement. Use `--no-qlim` in `run_experiment.py`, or
 base-case/attack planning, the built-in fallback, and GridPACK. For example:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 ~/.boss-venv/bin/python -B federates/run_experiment.py \
+PYTHONDONTWRITEBYTECODE=1 /opt/cps/venv/bin/python -B federates/run_experiment.py \
   --case 118 --solver builtin --event avr:49:1.12:4 --duration 10
 # Add --no-qlim for the historical unconstrained operating point.
 ```
@@ -152,13 +152,13 @@ release them. Maximum magnitude errors:
 | IEEE 118 AVR 49 at 1.12 | 1.443e-15 | 8.882e-16 |
 
 Pandapower tests use `pytest.importorskip` if that optional package is absent.
-The supplied venv already includes it; no installation is needed.
+`pytest` is not part of an installation; add it with `pip install pytest`, best in an environment of your own.
 
 To reproduce:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 ~/.boss-venv/bin/python -B -m pytest -q
-PYTHONDONTWRITEBYTECODE=1 ~/.boss-venv/bin/python -B -m pytest -q -s tests/test_qlim.py
+PYTHONDONTWRITEBYTECODE=1 /opt/cps/venv/bin/python -B -m pytest -q
+PYTHONDONTWRITEBYTECODE=1 /opt/cps/venv/bin/python -B -m pytest -q -s tests/test_qlim.py
 ```
 
 Regression evidence was obtained using an isolated `git archive HEAD` under

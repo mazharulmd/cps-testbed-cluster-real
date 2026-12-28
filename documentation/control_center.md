@@ -110,10 +110,12 @@ attack counters retain their meanings. `frames.csv` is unchanged.
 
 ## Validation
 
-Run the pure Python suite without writing bytecode:
+Run the pure Python suite without writing bytecode.
+`/opt/cps/venv/bin/python` below is the Python of an installation; `pytest` has to be added to it or to
+an environment of your own (`pip install -r requirements.txt pytest`).
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 ~/.boss-venv/bin/python -B -m pytest -q
+PYTHONDONTWRITEBYTECODE=1 /opt/cps/venv/bin/python -B -m pytest -q
 ```
 
 Tests use real IEEE 14 estimates and power flows plus an in-memory HELICS double

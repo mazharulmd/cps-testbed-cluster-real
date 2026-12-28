@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Changes to be aware of when updating
+
+- **The services answer on the server itself only** unless `/etc/cps/cps.env` has `CPS_LISTEN=0.0.0.0`; in Docker `CPS_PUBLISH`. A warning is shown while no password is set.
+- **Fix: dynamic runs with reactive limits started from a wrong operating point** when GridPACK's power flow had not converged (seen on IEEE 39 with the default settings). Dynamic results made before this fix should be repeated.
+- `summary.json` and the run folder have new fields and files (`checks`, `cc_checks.csv`, `provenance.json`); existing ones keep their meaning.
+
+### Added
+
+- Attacks: GPS time spoofing, random and intermittent dropout, sensor faults (bias, stuck, noise), falsified and dropped generator feedback, load altering, several events and attacks in one run; on a new shared network with regional routers and a backbone also flooding and man in the middle; false breaker status. Catalogue in `documentation/attacks.md`.
+- Checks over time that find what the chi-square test misses: implausible load changes, repeated data, false breaker status.
+- Dashboard: scenario cards with expected results, a form for all attacks, zoom and linked charts, time line, alarm list with acknowledgement, grid drawing, comparison, search, tags and notes, cancel, delete and repeat, ZIP, CSV and report, health and storage. Each browser tab has its own selection.
+- Studies: many runs over attacks, settings and seeds, summarised with mean and spread. The queue survives a restart.
+- PMU Monitor (`federates/pmu`): simulated, software (IEEE C37.118.2) and recorded PMUs with a registry, recording and playback. Monitoring only; the live lab PMU is not connected.
+- `--realtime` runs an experiment at the speed of the clock.
+- Every run records version, settings and seeds (`provenance.json`).
+- End-to-end tests with real co-simulations (`CPS_E2E=1 pytest tests/e2e`).
+- Documentation: architecture, results, attacks, PMU monitor, HTTPS.
+
+### Earlier
+
 - Dashboard: page tabs in a fixed header on every page replace the title bar and the side menu; a dot on *Live* shows a running experiment. The project branding is the top row of the same header.
 - Dashboard: logos of the Cyber-Physical Systems Research Lab, North South University and BEPRC (EPRC) in the header of every page. The images are in `node-red/public`, which Node-RED serves at `/branding/`.
 - Fix generators stuck at a reactive limit that no longer binds. Limit enforcement never switched a bus back, so a large violation could leave neighbouring generators at Qmin and create low voltages that do not exist (IEEE 118, AVR fault at generator 49: bus 46 at 0.919 pu instead of 1.005, V49 1.019 instead of 1.040). The built-in solver now releases such buses; steps where GridPACK does the same are solved again with corrected setpoints. Base cases are unchanged. That fault no longer violates 0.94-1.08 pu at base load. See `documentation/qlim.md`.
