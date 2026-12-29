@@ -245,7 +245,7 @@ removes that blind spot. Measured cluster results and MPI timings: [documentatio
 
 | Event at t = 3 s | Lowest frequency | Violation time | What happened |
 |---|---|---|---|
-| Three-phase fault at bus 16, cleared after 0.1 s | 59.70 Hz | 3.6 s | Voltages fall to 0.56 pu, the machines swing (angle spread 66° → 125°) and settle; exciter overshoot to 1.16 pu brings control commands |
+| Three-phase fault at bus 16, cleared after 0.1 s | 59.70 Hz | 3.6 s | Bus 16 falls to 0 and buses 15, 21 and 24 below 0.2 pu, the machines swing (angle spread 66° → 125°) and settle; exciter overshoot to 1.16 pu brings control commands |
 | Generator 32 trip (650 MW) | 59.42 Hz at 9.4 s | 12 s | Governors arrest the decline; under-voltage near bus 32 remains |
 | Line 16–17 trip | 59.96 Hz | 0 s | Small swing, no violation |
 | AVR fault at generator 30 (setpoint 1.12), control off | 59.86 Hz | 11 s | Exciter raises the voltage over 2 s and it stays high |

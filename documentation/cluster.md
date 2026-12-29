@@ -147,10 +147,10 @@ Dynamic simulation (`mode: dynamic`, IEEE 39 with its published GENROU/IEEET1/TG
 
 | Experiment | Result |
 |---|---|
-| Three-phase fault at bus 16 (t = 3 s, cleared after 0.1 s), from a scenario file on the dashboard | Voltages down to 0.56 pu during the fault, frequency 59.70–60.6 Hz, rotor angle spread 66° → 125° and back; the exciters overshoot to 1.16 pu and the control center sends 24 setpoint commands; final 60.04 Hz. 100% frames delivered |
+| Three-phase fault at bus 16 (t = 3 s, cleared after 0.1 s), from a scenario file on the dashboard | Bus 16 at 0 and buses 15, 21 and 24 below 0.2 pu during the fault, frequency 59.70–60.6 Hz, rotor angle spread 66° → 125° and back; the exciters overshoot to 1.16 pu and the control center sends 24 setpoint commands; final 60.04 Hz. 100% frames delivered |
 | Generator 32 trip (650 MW), run at the same time as the fault | Frequency falls to 59.42 Hz at 9.4 s and recovers under governor control (59.54 Hz at 15 s) |
 | Line 16–17 trip | Lowest frequency 59.96 Hz, no voltage violation |
-| AVR fault at generator 30 (setpoint 1.12 at 3 s), control off / on | Violation 11.0 s / 2.0 s; with control the center lowers the setpoint 3 times and the exciter brings the voltage back |
+| AVR fault at generator 30 (setpoint 1.12 at 3 s), control off / on | Violation 11.0 s / 2.9 s (5 commands; measured again on a single server in December 2026, before: 2.0 s, 3 commands); the exciter brings the voltage back |
 | Same fault on 1, 2 and 4 ranks | Identical voltages, frequencies and angles |
 | ACTIVSg2000 (typical machine data, 432 machines), trip of the largest generator | Lowest frequency 59.81 Hz; 1 and 2 ranks identical |
 
